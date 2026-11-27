@@ -5,8 +5,13 @@
 Help &amp; FAQ
 {% endblock %}
 {% block content %}
-<input type="search" id="faq-search" placeholder="Search questions, e.g. extend, tax, damage" aria-label="Search the FAQ">
-<p class="small muted" id="faq-empty" hidden>No questions match. Try another word, or ask at the counter.</p>
+
+<label class="visually-hidden" for="faq-search">
+    Search frequently asked questions
+</label>
+<input type="search" id="faq-search" placeholder="Search questions, e.g. extend, tax, damage" aria-describedby="faq-search-help faq-empty">
+<p class="small muted" id="faq-search-help">Type a keyword to filter questions by topic.</p>
+<p class="small muted" id="faq-empty" role="status" aria-live="polite" hidden>No questions match. Try another word, or ask at the counter.</p>
 
 {% for topic, items in faq %}
 <section class="faq-topic">
