@@ -129,6 +129,7 @@ tr.retired td { color: #9ca3af; }
 .b-available, .b-repair_booked { background: #eaf1ff; color: #1d4ed8; }
 .b-onrent, .b-fixed { background: #eef0f2; color: #374151; }
 .b-reserved { background: #f1ecff; color: #6d28d9; }
+.b-awaitinginspection { background: #fff4ec; color: #9a3412; }
 .b-maintenance, .b-needs_review { background: #fff1e6; color: var(--orange); }
 .warn-text { color: var(--orange); font-weight: 600; }
 
