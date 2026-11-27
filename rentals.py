@@ -172,8 +172,7 @@ def upcoming_rentals(db, user_id, today):
         result.append({**dict(r), "extend_until": limit.isoformat(),
                        "extend_from": (date.fromisoformat(r["return_date"]) + timedelta(days=1)).isoformat(),
                        "can_extend": r["vehicle_status"] == "active" and limit > date.fromisoformat(r["return_date"]),
-                       "per_day": per_day,
-                       "can_return": r["pickup_date"] <= today.isoformat()})
+                       "per_day": per_day})
     return result
 
 
