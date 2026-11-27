@@ -61,7 +61,7 @@
 
 <div class="label caps">Self-Service Returns</div>
 {% for r in upcoming %}
-  {% if r.pickup_date <= today %}
+  {% if r.pickup_date <= date.today().isoformat() %}
     <div class="booking">
       <div class="car-info">
         <div class="between">
