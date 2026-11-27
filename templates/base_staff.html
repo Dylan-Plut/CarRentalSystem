@@ -17,7 +17,7 @@
     <a href="{{ url_for('dashboard') }}" class="{{ 'active' if request.endpoint == 'dashboard' }}">Dashboard</a>
     <a href="{{ url_for('fleet') }}" class="{{ 'active' if request.endpoint in ('fleet', 'add_vehicle') }}">Fleet</a>
     <a href="{{ url_for('staff_returns') }}" class="{{ 'active' if request.endpoint == 'staff_returns' }}">Returns</a>
-    <span>Reservations <small>· later sprint</small></span>
+    <a href="{{ url_for('staff_returns') }}" class="{{ 'active' if request.endpoint in ('staff_returns', 'inspect_return') }}">Returns & inspections</a>
     <a href="{{ url_for('reports') }}" class="{{ 'active' if request.endpoint == 'reports' }}">Reports</a>
   </nav>
   <main class="main">
