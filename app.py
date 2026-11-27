@@ -75,8 +75,8 @@ def login():
         if user and check_password_hash(user["password_hash"], request.form.get("password", "")):
             session.clear()
             session.update(user_id=user["id"], role=user["role"], name=user["name"])
-            if email == rentals.DEMO_CUSTOMER:
-                rentals.ensure_demo_return(get_db(), user["id"], date.today())
+            if user["role"] == "staff":
+                rentals.ensure_demo_pending_return(get_db(), date.today())
             return redirect(url_for("index"))
         flash("Email or password is incorrect.")
     return render_template("login.html")

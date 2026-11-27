@@ -176,33 +176,35 @@ def upcoming_rentals(db, user_id, today):
     return result
 
 
-DEMO_CUSTOMER = "customer@example.com"
+DEMO_RETURN_CUSTOMER = "sam@example.com"
 
 
-def ensure_demo_return(db, user_id, today):
-    """Make sure the demo customer always has a car on rent that can be returned today.
+def ensure_demo_pending_return(db, today):
+    """Make sure staff always have a customer return waiting for inspection.
 
-    The seed data is fixed to the day the database was built, so after a few days (or once the
-    seeded rental is returned) there would be nothing left to demo the self-service return with.
-    If no returnable rental exists, book the cheapest free car from yesterday until two days from now.
+    The seed data has no returns, and once a return is inspected it leaves the queue, so the staff
+    returns page would be empty for a demo. If nothing is pending, the demo customer drops off the
+    cheapest free car today, after a three-day rental.
     """
-    returnable = db.execute(
-        """SELECT 1 FROM reservations r
-           WHERE r.user_id = ? AND r.status = 'confirmed' AND r.pickup_date <= ? AND r.return_date >= ?
-             AND NOT EXISTS (SELECT 1 FROM vehicle_returns vr WHERE vr.reservation_id = r.id)""",
-        [user_id, today.isoformat(), today.isoformat()]).fetchone()
-    if returnable:
+    if db.execute("SELECT 1 FROM vehicle_returns WHERE inspection_status = 'pending'").fetchone():
         return None
-    pickup, dropoff = today - timedelta(days=1), today + timedelta(days=2)
+    customer = db.execute("SELECT id FROM users WHERE email = ?", [DEMO_RETURN_CUSTOMER]).fetchone()
+    pickup = today - timedelta(days=3)
     car = db.execute(AVAILABLE_SQL + " ORDER BY v.daily_rate LIMIT 1",
-                     {"pickup": pickup.isoformat(), "dropoff": dropoff.isoformat()}).fetchone()
-    if car is None:
+                     {"pickup": pickup.isoformat(), "dropoff": today.isoformat()}).fetchone()
+    if customer is None or car is None:
         return None
-    cur = db.execute(
+    reservation = db.execute(
         "INSERT INTO reservations (user_id, vehicle_id, pickup_date, return_date, branch, extras, total, status)"
         " VALUES (?, ?, ?, ?, ?, '', ?, 'confirmed')",
-        [user_id, car["id"], pickup.isoformat(), dropoff.isoformat(), BRANCH,
-         quote(car, pickup, dropoff)["total"]])
+        [customer["id"], car["id"], pickup.isoformat(), today.isoformat(), BRANCH,
+         quote(car, pickup, today)["total"]]).lastrowid
+    cur = db.execute(
+        """INSERT INTO vehicle_returns
+           (reservation_id, vehicle_id, customer_id, actual_return_date,
+            odometer, fuel_level, vehicle_condition, customer_notes)
+           VALUES (?, ?, ?, ?, 24817, 75, 'good', 'Small scuff on the rear bumper, otherwise fine.')""",
+        [reservation, car["id"], customer["id"], today.isoformat()])
     db.commit()
     return cur.lastrowid
 

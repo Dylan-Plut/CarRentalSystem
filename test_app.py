@@ -307,15 +307,15 @@ class VehicleReturnTests(BaseCase):
         with self.app.app_context():  # returned early and passed, so the car is free again
             self.assertTrue(rentals.is_available(database.get_db(), 1, TODAY, TODAY + timedelta(days=1)))
 
-    def test_demo_customer_gets_a_new_returnable_rental_on_login(self):
-        self.login("customer@example.com")
-        self.submit()
-        self.assertNotIn("Return vehicle", self.client.get("/rentals").get_data(as_text=True))
-        self.login("customer@example.com")
-        self.assertIn("Return vehicle", self.client.get("/rentals").get_data(as_text=True))
-        self.login("customer@example.com")  # already has one, so no extra booking is made
-        self.assertEqual(self.query("SELECT COUNT(*) FROM reservations WHERE user_id = 1 AND pickup_date = ?",
-                                    [day(-1)])[0][0], 2)
+    def test_staff_always_have_a_pending_return_to_inspect(self):
+        self.login("staff@example.com")
+        self.assertEqual(self.query("SELECT COUNT(*) FROM vehicle_returns WHERE inspection_status = 'pending'")[0][0], 1)
+        self.login("staff@example.com")  # one is already waiting, so no extra return is made
+        pending = self.query("SELECT * FROM vehicle_returns WHERE inspection_status = 'pending'")
+        self.assertEqual(len(pending), 1)
+        self.client.post(f"/staff/returns/{pending[0]['id']}/inspect", data={"outcome": "passed"})
+        self.login("staff@example.com")  # inspected, so a new one shows up on the next login
+        self.assertEqual(self.query("SELECT COUNT(*) FROM vehicle_returns WHERE inspection_status = 'pending'")[0][0], 1)
 
     def test_return_rejects_bad_input_and_other_customers(self):
         self.login("customer@example.com")
