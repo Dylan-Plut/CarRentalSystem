@@ -23,7 +23,7 @@ Flask + SQLite prototype covering the four Sprint 01 stories:
 |---|---|
 | Rental Extension (RENT-1) | Customer → **My Rentals** → *Extend rental* on an upcoming/current booking (`POST /rentals/<id>/extend`) – instantly approved or denied, with the extra cost added to the total |
 | Help Center (SUP-1, part 1) | Customer → **Help** tab (`/help`) – searchable FAQ grouped by topic; also linked from the sign-in page |
-
+| Self-Service Vehicle Return (INV-2) | Customer → **My Rentals** – *Return rental early* on a current booking (`POST /rentals/<id>/return`) |
 Tests: `python -m unittest -v`
 
 The demo database is rebuilt automatically when the schema version changes (or run `flask --app app init-db`).
