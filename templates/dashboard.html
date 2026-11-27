@@ -7,6 +7,7 @@
   <div class="stat">Available now<b>{{ counts['Available'] }}</b></div>
   <div class="stat">On rent<b>{{ counts['On rent'] }}</b></div>
   <div class="stat">Due back today<b>{{ due_today }}</b></div>
+  <div class="stat">Awaiting inspection<b>{{ counts['Awaiting inspection'] }}</b></div>
   <div class="stat warn">In maintenance<b>{{ counts['Maintenance'] }}</b></div>
 </div>
 
@@ -20,7 +21,7 @@
       </select>
       <select name="state" onchange="this.form.submit()">
         <option value="">All statuses</option>
-        {% for s in ['Available', 'Reserved', 'On rent', 'Maintenance'] %}<option {{ 'selected' if f.state == s }}>{{ s }}</option>{% endfor %}
+        {% for s in ['Available', 'Reserved', 'On rent', 'Awaiting Inspection', 'Maintenance'] %}<option {{ 'selected' if f.state == s }}>{{ s }}</option>{% endfor %}
       </select>
       <input type="search" name="q" value="{{ f.q }}" placeholder="Search plate or model">
     </div>
