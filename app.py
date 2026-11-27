@@ -7,6 +7,7 @@ vehicle utilization report.
 """
 import os
 import sqlite3
+import uuid
 from collections import Counter
 from datetime import date, timedelta
 from functools import wraps
@@ -20,10 +21,16 @@ import rentals
 import support
 from db import get_db
 
+MAX_PHOTO_MB = 5
+# File signatures for the photo formats staff may upload (checked on content, not just the name).
+PHOTO_TYPES = {"jpg": (b"\xff\xd8\xff",), "png": (b"\x89PNG\r\n\x1a\n",), "webp": (b"RIFF",)}
+
 app = Flask(__name__)
 app.config.update(
     SECRET_KEY=os.environ.get("SECRET_KEY", "dev-only-change-me"),
     DATABASE=os.environ.get("DATABASE", str(Path(app.root_path) / "rental.db")),
+    CAR_UPLOAD_DIR=str(Path(app.static_folder) / "cars" / "uploads"),
+    MAX_CONTENT_LENGTH=MAX_PHOTO_MB * 1024 * 1024,
 )
 database.init_app(app)
 
@@ -352,6 +359,42 @@ def car_photo(make, model):
     return name if (Path(app.static_folder) / "cars" / name).exists() else None
 
 
+def read_photo_upload():
+    """Return (bytes, extension) for an uploaded vehicle photo, None if none was chosen.
+
+    Raises ValueError if the file isn't a JPEG, PNG or WebP image."""
+    file = request.files.get("photo")
+    if file is None or not file.filename:
+        return None
+    data = file.read()
+    for ext, signatures in PHOTO_TYPES.items():
+        if any(data.startswith(sig) for sig in signatures) and (ext != "webp" or data[8:12] == b"WEBP"):
+            return data, ext
+    raise ValueError("Vehicle photo must be a JPEG, PNG or WebP image.")
+
+
+def save_photo(photo):
+    """Write an uploaded photo to the upload folder; returns its path relative to static/cars/."""
+    data, ext = photo
+    folder = Path(app.config["CAR_UPLOAD_DIR"])
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"{uuid.uuid4().hex}.{ext}"
+    (folder / name).write_bytes(data)
+    return f"uploads/{name}"
+
+
+def delete_photo(image):
+    """Remove a previously uploaded photo (stock photos in static/cars/ are never deleted)."""
+    if image and image.startswith("uploads/"):
+        (Path(app.config["CAR_UPLOAD_DIR"]) / image.removeprefix("uploads/")).unlink(missing_ok=True)
+
+
+@app.errorhandler(413)
+def upload_too_large(_error):
+    flash(f"Vehicle photo is too large (max {MAX_PHOTO_MB} MB).")
+    return redirect(request.referrer or url_for("fleet"))
+
+
 @app.route("/staff/vehicles/new", methods=["GET", "POST"])
 @login_required("staff")
 def add_vehicle():
@@ -359,18 +402,22 @@ def add_vehicle():
     if request.method == "POST":
         try:
             v = rentals.parse_vehicle(form, date.today().year)
+            photo = read_photo_upload()
         except ValueError as e:
             flash(str(e))
         else:
             db = get_db()
+            image = save_photo(photo) if photo else car_photo(v["make"], v["model"])
             try:
                 cur = db.execute(
                     "INSERT INTO vehicles (make, model, year, plate, type, seats, daily_rate,"
                     " transmission, fuel, status, image) VALUES (:make, :model, :year, :plate, :type,"
                     " :seats, :daily_rate, :transmission, :fuel, :status, :image)",
-                    {**v, "image": car_photo(v["make"], v["model"])})
+                    {**v, "image": image})
                 db.commit()
             except sqlite3.IntegrityError:
+                if photo:
+                    delete_photo(image)
                 flash(f"A vehicle with plate {v['plate']} already exists.")
             else:
                 flash(f"{v['make']} {v['model']} added to the fleet.", "ok")
@@ -390,19 +437,26 @@ def edit_vehicle(vehicle_id):
         return redirect(url_for("fleet", vehicle=vehicle_id, show="all"))
     try:
         v = rentals.parse_vehicle(request.form, date.today().year)
+        photo = read_photo_upload()
     except ValueError as e:
         flash(str(e))
         return redirect(url_for("fleet", vehicle=vehicle_id))
+    # A new upload replaces the current photo; otherwise keep it (or fall back to a stock photo).
+    image = save_photo(photo) if photo else (car["image"] or car_photo(v["make"], v["model"]))
     try:
         db.execute(
             "UPDATE vehicles SET make = :make, model = :model, year = :year, plate = :plate, type = :type,"
             " seats = :seats, daily_rate = :daily_rate, transmission = :transmission, fuel = :fuel,"
-            " status = :status, image = COALESCE(image, :image) WHERE id = :id",
-            {**v, "image": car_photo(v["make"], v["model"]), "id": vehicle_id})
+            " status = :status, image = :image WHERE id = :id",
+            {**v, "image": image, "id": vehicle_id})
         db.commit()
     except sqlite3.IntegrityError:
+        if photo:
+            delete_photo(image)
         flash(f"A vehicle with plate {v['plate']} already exists.")
         return redirect(url_for("fleet", vehicle=vehicle_id))
+    if photo:
+        delete_photo(car["image"])
     flash("Vehicle details saved.", "ok")
     return redirect(url_for("fleet", vehicle=vehicle_id))
 

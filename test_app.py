@@ -3,6 +3,7 @@ rental extensions and the help center (Sprint 03).
 
 Run with:  python -m unittest -v
 """
+import io
 import os
 import tempfile
 import unittest
@@ -14,6 +15,10 @@ os.environ["DATABASE"] = DB_FILE
 import app as app_module  # noqa: E402  (DATABASE must be set first)
 import db as database  # noqa: E402
 import rentals  # noqa: E402
+
+UPLOAD_DIR = tempfile.mkdtemp()
+app_module.app.config["CAR_UPLOAD_DIR"] = UPLOAD_DIR  # keep test uploads out of static/
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(32)
 
 TODAY = date.today()
 
@@ -99,6 +104,30 @@ class FleetManagementTests(BaseCase):
         self.client.post("/staff/vehicles/3/edit", data=data)
         row = self.query("SELECT * FROM vehicles WHERE id = 3")[0]
         self.assertEqual((row["daily_rate"], row["year"]), (60, 2024))
+
+    def photo(self, data=PNG, name="car.png"):
+        return {"photo": (io.BytesIO(data), name)}
+
+    def test_add_vehicle_with_uploaded_photo(self):
+        self.client.post("/staff/vehicles/new", data={**self.NEW_CAR, **self.photo()},
+                         content_type="multipart/form-data")
+        image = self.query("SELECT image FROM vehicles WHERE plate = 'DFGH 101'")[0]["image"]
+        self.assertTrue(image.startswith("uploads/") and image.endswith(".png"))
+        with open(os.path.join(UPLOAD_DIR, image.removeprefix("uploads/")), "rb") as f:
+            self.assertEqual(f.read(), PNG)
+
+    def test_add_vehicle_rejects_non_image_photo(self):
+        self.client.post("/staff/vehicles/new", data={**self.NEW_CAR, **self.photo(b"not an image", "car.png")},
+                         content_type="multipart/form-data")
+        self.assertEqual(self.query("SELECT COUNT(*) FROM vehicles WHERE plate = 'DFGH 101'")[0][0], 0)
+
+    def test_edit_vehicle_replaces_photo_and_keeps_it_otherwise(self):
+        data = {**self.NEW_CAR, "make": "Toyota", "model": "Corolla", "plate": "CPDX 318"}
+        self.client.post("/staff/vehicles/3/edit", data={**data, **self.photo()}, content_type="multipart/form-data")
+        image = self.query("SELECT image FROM vehicles WHERE id = 3")[0]["image"]
+        self.assertTrue(image.startswith("uploads/"))
+        self.client.post("/staff/vehicles/3/edit", data=data)  # no new photo chosen
+        self.assertEqual(self.query("SELECT image FROM vehicles WHERE id = 3")[0]["image"], image)
 
     def test_retire_vehicle_hides_it_from_customers(self):
         self.client.post("/staff/vehicles/2/retire", data={"action": "retire"})  # Kia Rio, no bookings

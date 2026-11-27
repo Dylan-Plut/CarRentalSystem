@@ -20,3 +20,5 @@
     {% for fu in fuels %}<option {{ 'selected' if v.fuel == fu }}>{{ fu }}</option>{% endfor %}
   </select></label>
 </div>
+<label class="field" style="margin-top:8px">{{ 'Replace photo' if v.image else 'Photo' }} <span class="muted small">(optional · JPEG, PNG or WebP, max 5 MB)</span>
+  <input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
