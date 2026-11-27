@@ -176,6 +176,37 @@ def upcoming_rentals(db, user_id, today):
     return result
 
 
+DEMO_CUSTOMER = "customer@example.com"
+
+
+def ensure_demo_return(db, user_id, today):
+    """Make sure the demo customer always has a car on rent that can be returned today.
+
+    The seed data is fixed to the day the database was built, so after a few days (or once the
+    seeded rental is returned) there would be nothing left to demo the self-service return with.
+    If no returnable rental exists, book the cheapest free car from yesterday until two days from now.
+    """
+    returnable = db.execute(
+        """SELECT 1 FROM reservations r
+           WHERE r.user_id = ? AND r.status = 'confirmed' AND r.pickup_date <= ? AND r.return_date >= ?
+             AND NOT EXISTS (SELECT 1 FROM vehicle_returns vr WHERE vr.reservation_id = r.id)""",
+        [user_id, today.isoformat(), today.isoformat()]).fetchone()
+    if returnable:
+        return None
+    pickup, dropoff = today - timedelta(days=1), today + timedelta(days=2)
+    car = db.execute(AVAILABLE_SQL + " ORDER BY v.daily_rate LIMIT 1",
+                     {"pickup": pickup.isoformat(), "dropoff": dropoff.isoformat()}).fetchone()
+    if car is None:
+        return None
+    cur = db.execute(
+        "INSERT INTO reservations (user_id, vehicle_id, pickup_date, return_date, branch, extras, total, status)"
+        " VALUES (?, ?, ?, ?, ?, '', ?, 'confirmed')",
+        [user_id, car["id"], pickup.isoformat(), dropoff.isoformat(), BRANCH,
+         quote(car, pickup, dropoff)["total"]])
+    db.commit()
+    return cur.lastrowid
+
+
 def extension_limit(db, booking):
     """Latest return date a booking can be pushed to.
 

@@ -307,6 +307,16 @@ class VehicleReturnTests(BaseCase):
         with self.app.app_context():  # returned early and passed, so the car is free again
             self.assertTrue(rentals.is_available(database.get_db(), 1, TODAY, TODAY + timedelta(days=1)))
 
+    def test_demo_customer_gets_a_new_returnable_rental_on_login(self):
+        self.login("customer@example.com")
+        self.submit()
+        self.assertNotIn("Return vehicle", self.client.get("/rentals").get_data(as_text=True))
+        self.login("customer@example.com")
+        self.assertIn("Return vehicle", self.client.get("/rentals").get_data(as_text=True))
+        self.login("customer@example.com")  # already has one, so no extra booking is made
+        self.assertEqual(self.query("SELECT COUNT(*) FROM reservations WHERE user_id = 1 AND pickup_date = ?",
+                                    [day(-1)])[0][0], 2)
+
     def test_return_rejects_bad_input_and_other_customers(self):
         self.login("customer@example.com")
         self.submit(fuel_level="150")
