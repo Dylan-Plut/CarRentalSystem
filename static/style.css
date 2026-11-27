@@ -150,3 +150,17 @@ tr.retired td { color: #9ca3af; }
 .b-retired, .b-cancelled { background: #eef0f2; color: #6b7280; }
 .history td { padding: 8px 4px; font-size: 12px; }
 .history th { padding: 8px 4px; }
+
+/* ---------- Sprint 03: rental extensions and help center ---------- */
+.extend { margin: -4px 0 12px; border: 1px solid #bfd2fb; border-radius: 10px; padding: 10px 12px; background: var(--blue-soft); }
+.extend summary { cursor: pointer; font-weight: 600; color: #1d4ed8; }
+.extend form { margin-top: 10px; }
+.extend .line { padding: 10px 0; }
+.extend-off { margin: -4px 0 12px; }
+.faq { border-bottom: 1px solid var(--line); padding: 11px 0; }
+.faq summary { cursor: pointer; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 10px; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after { content: "+"; color: var(--muted); font-weight: 400; }
+.faq[open] summary::after { content: "–"; }
+.faq p { margin: 8px 0 2px; color: #374151; line-height: 1.5; }
+.contact { margin-top: 20px; display: flex; flex-direction: column; gap: 4px; }

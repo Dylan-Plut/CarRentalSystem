@@ -17,6 +17,13 @@ Flask + SQLite prototype covering the four Sprint 01 stories:
 | Manage Fleet (ADM-2) | Staff → **Fleet** → *+ Add vehicle* (`/staff/vehicles/new`), *Edit details*, *Retire* / *Reinstate* on a vehicle record |
 | Vehicle Utilization Report (REP-1) | Staff → **Reports** (`/staff/reports`) – rentals, days rented, rentals per car and utilization % per category for a date range |
 
+### Sprint 03
+
+| Story | Where |
+|---|---|
+| Rental Extension (RENT-1) | Customer → **My Rentals** → *Extend rental* on an upcoming/current booking (`POST /rentals/<id>/extend`) – instantly approved or denied, with the extra cost added to the total |
+| Help Center (SUP-1, part 1) | Customer → **Help** tab (`/help`) – searchable FAQ grouped by topic; also linked from the sign-in page |
+
 Tests: `python -m unittest -v`
 
 The demo database is rebuilt automatically when the schema version changes (or run `flask --app app init-db`).
@@ -38,9 +45,10 @@ Demo accounts (password `password`):
 ## Layout
 
 - `app.py` – routes for the customer app and staff portal
-- `rentals.py` – search, availability, pricing, inventory, rental history, fleet validation and utilization rules
+- `rentals.py` – search, availability, pricing, inventory, rental history, extensions, fleet validation and utilization rules
 - `db.py` / `schema.sql` – SQLite connection, tables and seed data
-- `test_app.py` – Sprint 02 tests
+- `support.py` – help center FAQ content (built from the rules in `rentals.py`)
+- `test_app.py` – Sprint 02 and 03 tests
 - `templates/`, `static/style.css` – pages based on the Milestone 02 mock-ups
 
 Vehicle photos come from Wikimedia Commons (CC BY-SA); see [static/cars/CREDITS.md](static/cars/CREDITS.md).

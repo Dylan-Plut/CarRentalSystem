@@ -1,4 +1,5 @@
-"""Sprint 02 tests: rental history, fleet management (incl. damage records) and the utilization report.
+"""Tests: rental history, fleet management (incl. damage records), the utilization report (Sprint 02),
+rental extensions and the help center (Sprint 03).
 
 Run with:  python -m unittest -v
 """
@@ -165,6 +166,91 @@ class UtilizationReportTests(BaseCase):
         self.assertIn("SUV", page)
         self.login("customer@example.com")
         self.assertEqual(self.client.get("/staff/reports").status_code, 302)
+
+
+class RentalExtensionTests(BaseCase):
+    # Seed data: Alex (user 1) has booking 5 (Mirage, day -1 -> day 2, nothing after it)
+    # and booking 6 (Corolla, day 6 -> day 9). Sam has the Corolla from day 10 (booking 4).
+    MIRAGE, COROLLA = 5, 6
+
+    def setUp(self):
+        super().setUp()
+        self.login("customer@example.com")
+
+    def booking(self, rid):
+        return self.query("SELECT * FROM reservations WHERE id = ?", [rid])[0]
+
+    def extend(self, rid, new_return):
+        return self.client.post(f"/rentals/{rid}/extend", data={"return_date": new_return})
+
+    def test_seed_bookings_are_alexs(self):
+        for rid in (self.MIRAGE, self.COROLLA):
+            self.assertEqual(self.booking(rid)["user_id"], 1)
+
+    def test_extension_approved_moves_return_date_and_adds_cost(self):
+        before = self.booking(self.MIRAGE)
+        self.extend(self.MIRAGE, day(4))
+        after = self.booking(self.MIRAGE)
+        self.assertEqual(after["return_date"], day(4))
+        self.assertAlmostEqual(after["total"], before["total"] + round(39 * 2 * 1.13, 2), places=2)
+        req = self.query("SELECT * FROM extension_requests WHERE reservation_id = ?", [self.MIRAGE])[0]
+        self.assertEqual((req["status"], req["old_return_date"]), ("approved", day(2)))
+
+    def test_extension_denied_when_car_booked_by_someone_else(self):
+        resp = self.extend(self.COROLLA, day(12))  # Sam picks the Corolla up on day 10
+        self.assertEqual(self.booking(self.COROLLA)["return_date"], day(9))
+        self.assertIn("latest you can extend to is " + day(10),
+                      self.client.get(resp.headers["Location"]).get_data(as_text=True))
+        req = self.query("SELECT status FROM extension_requests WHERE reservation_id = ?", [self.COROLLA])
+        self.assertEqual(req[0]["status"], "denied")
+
+    def test_extension_up_to_next_pickup_is_allowed(self):
+        self.extend(self.COROLLA, day(10))  # returning the morning Sam picks it up is fine
+        self.assertEqual(self.booking(self.COROLLA)["return_date"], day(10))
+
+    def test_extension_rejects_earlier_date_and_max_length(self):
+        self.extend(self.MIRAGE, day(1))
+        self.extend(self.MIRAGE, day(-1 + rentals.MAX_RENTAL_DAYS + 1))
+        self.assertEqual(self.booking(self.MIRAGE)["return_date"], day(2))
+        self.extend(self.MIRAGE, day(-1 + rentals.MAX_RENTAL_DAYS))
+        self.assertEqual(self.booking(self.MIRAGE)["return_date"], day(-1 + rentals.MAX_RENTAL_DAYS))
+
+    def test_extension_denied_when_vehicle_in_maintenance(self):
+        with self.app.app_context():
+            db = database.get_db()
+            db.execute("UPDATE vehicles SET status = 'maintenance' WHERE id = 1")
+            db.commit()
+        self.extend(self.MIRAGE, day(4))
+        self.assertEqual(self.booking(self.MIRAGE)["return_date"], day(2))
+
+    def test_cannot_extend_someone_elses_or_past_booking(self):
+        self.assertEqual(self.extend(1, day(6)).status_code, 404)  # Sam's Civic
+        self.assertEqual(self.booking(1)["return_date"], day(3))
+        past = self.query("SELECT id FROM reservations WHERE user_id = 1 AND return_date < ?", [day(0)])[0]["id"]
+        self.extend(past, day(3))
+        self.assertLess(self.booking(past)["return_date"], day(0))
+
+    def test_extension_limit_shown_on_my_rentals(self):
+        page = self.client.get("/rentals").get_data(as_text=True)
+        self.assertIn("Extend rental", page)
+        self.assertIn(f'max="{day(10)}"', page)  # Corolla capped at Sam's pickup
+
+
+class HelpCenterTests(BaseCase):
+    def test_help_page_is_public_and_lists_faq(self):
+        page = self.client.get("/help").get_data(as_text=True)
+        self.assertIn("Help &amp; FAQ", page)
+        self.assertIn("Can I keep the car longer?", page)
+
+    def test_faq_uses_live_business_rules(self):
+        page = self.client.get("/help").get_data(as_text=True)
+        self.assertIn(f"Up to {rentals.MAX_RENTAL_DAYS} days", page)
+        self.assertIn(f"{rentals.TAX_RATE * 100:.0f}% tax", page)
+
+    def test_help_tab_enabled_for_customers(self):
+        self.login("customer@example.com")
+        page = self.client.get("/search").get_data(as_text=True)
+        self.assertIn('href="/help"', page)
 
 
 if __name__ == "__main__":

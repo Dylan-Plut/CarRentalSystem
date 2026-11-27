@@ -1,0 +1,45 @@
+{% extends "base_customer.html" %}
+{% block title %}Help{% endblock %}
+{% block header %}
+{% if session.role != "customer" %}<a class="back" href="{{ url_for('login') }}" aria-label="Back">‹</a>{% endif %}
+Help &amp; FAQ
+{% endblock %}
+{% block content %}
+<input type="search" id="faq-search" placeholder="Search questions, e.g. extend, tax, damage" aria-label="Search the FAQ">
+<p class="small muted" id="faq-empty" hidden>No questions match. Try another word, or ask at the counter.</p>
+
+{% for topic, items in faq %}
+<section class="faq-topic">
+  <div class="label caps">{{ topic }}</div>
+  {% for question, answer in items %}
+  <details class="faq">
+    <summary>{{ question }}</summary>
+    <p>{{ answer }}</p>
+  </details>
+  {% endfor %}
+</section>
+{% endfor %}
+
+<div class="panel contact">
+  <b>Still need help?</b>
+  <div class="small muted">Visit the {{ branch }} branch counter. Messaging staff from the app is coming in the final release.</div>
+</div>
+
+<script>
+  // Filter the FAQ as the customer types; topics with no matches are hidden.
+  const box = document.getElementById('faq-search');
+  box.addEventListener('input', () => {
+    const q = box.value.trim().toLowerCase();
+    let shown = 0;
+    document.querySelectorAll('.faq-topic').forEach(topic => {
+      let any = false;
+      topic.querySelectorAll('details.faq').forEach(d => {
+        const hit = !q || d.textContent.toLowerCase().includes(q);
+        d.hidden = !hit; d.open = Boolean(q) && hit; any ||= hit;
+      });
+      topic.hidden = !any; shown += any;
+    });
+    document.getElementById('faq-empty').hidden = shown > 0;
+  });
+</script>
+{% endblock %}

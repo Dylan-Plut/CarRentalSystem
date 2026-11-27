@@ -1,6 +1,7 @@
-"""Car Rental System – Sprint 02 (Group 31).
+"""Car Rental System – Sprint 03 (Group 31).
 
-Customer app: sign in, search & filter cars, view details, reserve, rental history.
+Customer app: sign in, search & filter cars, view details, reserve, rental history, rental extensions,
+help center / FAQ.
 Staff portal: vehicle availability dashboard, fleet management (add / edit / retire) with damage log,
 vehicle utilization report.
 """
@@ -16,6 +17,7 @@ from werkzeug.security import check_password_hash
 
 import db as database
 import rentals
+import support
 from db import get_db
 
 app = Flask(__name__)
@@ -172,14 +174,57 @@ def reserve(vehicle_id):
 def my_rentals():
     db = get_db()
     today = date.today()
-    upcoming = db.execute(
-        "SELECT r.*, v.name, v.image FROM reservations r JOIN vehicles v ON v.id = r.vehicle_id"
-        " WHERE r.user_id = ? AND r.status = 'confirmed' AND r.return_date >= ?"
-        " ORDER BY r.pickup_date",
-        [session["user_id"], today.isoformat()]).fetchall()
+    upcoming = rentals.upcoming_rentals(db, session["user_id"], today)
     history = rentals.rental_history(db, session["user_id"], today)
-    return render_template("rentals.html", upcoming=upcoming, history=history,
+    return render_template("rentals.html", upcoming=upcoming, history=history, tax_rate=rentals.TAX_RATE,
                            confirmed=request.args.get("confirmed", type=int))
+
+
+@app.post("/rentals/<int:reservation_id>/extend")
+@login_required("customer")
+def extend_rental(reservation_id):
+    db = get_db()
+    # Lock first so nobody can book the car for the extra days between our check and the update.
+    db.execute("BEGIN IMMEDIATE")
+    booking = db.execute("SELECT * FROM reservations WHERE id = ? AND user_id = ?",
+                         [reservation_id, session["user_id"]]).fetchone()
+    if booking is None:
+        db.rollback()
+        abort(404)  # not this customer's booking
+    car = db.execute("SELECT * FROM vehicles WHERE id = ?", [booking["vehicle_id"]]).fetchone()
+    requested = request.form.get("return_date", "")
+    try:
+        try:
+            new_return = date.fromisoformat(requested)
+        except ValueError:
+            raise ValueError("Choose a new return date.") from None
+        q = rentals.check_extension(db, booking, car, new_return, date.today())
+    except ValueError as e:
+        db.rollback()
+        if requested:
+            db.execute(
+                "INSERT INTO extension_requests (reservation_id, old_return_date, requested_return, status, reason)"
+                " VALUES (?, ?, ?, 'denied', ?)", [reservation_id, booking["return_date"], requested[:10], str(e)])
+            db.commit()
+        flash(f"Extension denied. {e}")
+        return redirect(url_for("my_rentals"))
+
+    db.execute("UPDATE reservations SET return_date = ?, total = ROUND(total + ?, 2) WHERE id = ?",
+               [new_return.isoformat(), q["total"], reservation_id])
+    db.execute(
+        "INSERT INTO extension_requests (reservation_id, old_return_date, requested_return, status, extra_cost)"
+        " VALUES (?, ?, ?, 'approved', ?)", [reservation_id, booking["return_date"], new_return.isoformat(), q["total"]])
+    db.commit()
+    flash(f"Extension approved. {car['name']} is now due back {new_return} "
+          f"({q['days']} extra day{'s' if q['days'] != 1 else ''}, ${q['total']:.2f}).", "ok")
+    return redirect(url_for("my_rentals"))
+
+
+# ---------- Help center (SUP-1) ----------
+
+@app.get("/help")
+def help_center():
+    return render_template("help.html", faq=support.faq())
 
 
 # ---------- Staff portal ----------

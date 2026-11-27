@@ -8,7 +8,7 @@ from flask import current_app, g
 from werkzeug.security import generate_password_hash
 
 SCHEMA = Path(__file__).with_name("schema.sql")
-SCHEMA_VERSION = 2  # keep in step with the PRAGMA user_version at the end of schema.sql
+SCHEMA_VERSION = 3  # keep in step with the PRAGMA user_version at the end of schema.sql
 
 
 def get_db():
@@ -93,6 +93,9 @@ def seed(db):
             (2, 6, day(-4), day(0), branch, "", 357.08, "confirmed"),    # RAV4 due back today
             (2, 8, day(1), day(5), branch, "", 429.40, "confirmed"),     # Sorento picked up tomorrow
             (2, 3, day(10), day(14), branch, "", 248.60, "confirmed"),   # Corolla later this month
+            # Alex's current and upcoming trips, so the extension feature (RENT-1) has something to extend
+            (1, 1, day(-1), day(2), branch, "", 132.21, "confirmed"),    # Mirage on rent, free to extend
+            (1, 3, day(6), day(9), branch, "", 186.45, "confirmed"),     # Corolla, Sam has it from day 10
             # Completed rentals (customer@example.com's history + data for the utilization report)
             (1, 3, day(-12), day(-9), branch, "insurance", 237.30, "confirmed"),
             (1, 7, day(-30), day(-26), branch, "", 370.64, "confirmed"),

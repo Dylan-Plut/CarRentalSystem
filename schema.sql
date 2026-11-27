@@ -1,3 +1,4 @@
+DROP TABLE IF EXISTS extension_requests;
 DROP TABLE IF EXISTS damage_reports;
 DROP TABLE IF EXISTS reservations;
 DROP TABLE IF EXISTS vehicles;
@@ -54,8 +55,20 @@ CREATE TABLE damage_reports (
     reported_at TEXT NOT NULL DEFAULT (date('now', 'localtime'))
 );
 
+-- Every extension a customer asks for (RENT-1), approved or denied, so staff can see the demand.
+CREATE TABLE extension_requests (
+    id                 INTEGER PRIMARY KEY,
+    reservation_id     INTEGER NOT NULL REFERENCES reservations(id),
+    old_return_date    TEXT NOT NULL,
+    requested_return   TEXT NOT NULL,
+    status             TEXT NOT NULL CHECK (status IN ('approved', 'denied')),
+    extra_cost         REAL NOT NULL DEFAULT 0,
+    reason             TEXT NOT NULL DEFAULT '',  -- why it was denied, shown to the customer
+    requested_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE INDEX idx_reservations_vehicle ON reservations(vehicle_id, pickup_date, return_date);
 CREATE INDEX idx_reservations_user ON reservations(user_id, pickup_date);
 
 -- Bumped whenever the tables change, so db.py knows to rebuild an older rental.db.
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;

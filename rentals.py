@@ -139,6 +139,75 @@ def rental_history(db, user_id, today):
             for r in rows]
 
 
+# ---------- Rental extensions (customer, RENT-1) ----------
+
+def upcoming_rentals(db, user_id, today):
+    """A customer's confirmed bookings that haven't ended yet, with how far each one can be extended."""
+    rows = db.execute(
+        """SELECT r.*, v.name, v.image, v.daily_rate, v.status AS vehicle_status,
+                  (SELECT MIN(e.old_return_date) FROM extension_requests e
+                    WHERE e.reservation_id = r.id AND e.status = 'approved') AS original_return
+           FROM reservations r JOIN vehicles v ON v.id = r.vehicle_id
+           WHERE r.user_id = ? AND r.status = 'confirmed' AND r.return_date >= ?
+           ORDER BY r.pickup_date""",
+        [user_id, today.isoformat()]).fetchall()
+    result = []
+    for r in rows:
+        limit = extension_limit(db, r)
+        per_day = r["daily_rate"] + sum(EXTRAS[e][1] for e in r["extras"].split(",") if e in EXTRAS)
+        result.append({**dict(r), "extend_until": limit.isoformat(),
+                       "extend_from": (date.fromisoformat(r["return_date"]) + timedelta(days=1)).isoformat(),
+                       "can_extend": r["vehicle_status"] == "active" and limit > date.fromisoformat(r["return_date"]),
+                       "per_day": per_day})
+    return result
+
+
+def extension_limit(db, booking):
+    """Latest return date a booking can be pushed to.
+
+    Capped by the longest allowed rental and by the next confirmed booking of the same car
+    (a rental may end on the same day the next one starts).
+    """
+    limit = date.fromisoformat(booking["pickup_date"]) + timedelta(days=MAX_RENTAL_DAYS)
+    next_pickup = db.execute(
+        "SELECT MIN(pickup_date) FROM reservations"
+        " WHERE vehicle_id = ? AND id != ? AND status = 'confirmed' AND pickup_date >= ?",
+        [booking["vehicle_id"], booking["id"], booking["return_date"]]).fetchone()[0]
+    if next_pickup:
+        limit = min(limit, date.fromisoformat(next_pickup))
+    return limit
+
+
+def check_extension(db, booking, car, new_return, today):
+    """Approve or deny an extension request.
+
+    Returns the price quote for the extra days, or raises ValueError with the reason it was denied.
+    """
+    current = date.fromisoformat(booking["return_date"])
+    if booking["status"] != "confirmed":
+        raise ValueError("Only confirmed bookings can be extended.")
+    if current < today:
+        raise ValueError("This rental has already ended, so it can't be extended.")
+    if new_return <= current:
+        raise ValueError("Choose a new return date after your current one.")
+    if car["status"] != "active":
+        raise ValueError("This vehicle is due for maintenance and can't be kept longer. "
+                         "Please return it on time or book another car.")
+    pickup = date.fromisoformat(booking["pickup_date"])
+    if (new_return - pickup).days > MAX_RENTAL_DAYS:
+        raise ValueError(f"Rentals can be at most {MAX_RENTAL_DAYS} days in total, so the latest return "
+                         f"date for this booking is {pickup + timedelta(days=MAX_RENTAL_DAYS)}.")
+    limit = extension_limit(db, booking)
+    if new_return > limit:
+        if limit <= current:
+            raise ValueError("Another customer has booked this car right after you, so it can't be "
+                             "extended. You can book another car for the extra days.")
+        raise ValueError(f"Another customer has booked this car from {limit}. "
+                         f"The latest you can extend to is {limit}.")
+    extras = [e for e in booking["extras"].split(",") if e in EXTRAS]
+    return quote(car, current, new_return, extras)
+
+
 # ---------- Fleet management (staff) ----------
 
 VEHICLE_STATUSES = {"active": "Active", "maintenance": "In maintenance", "retired": "Retired"}

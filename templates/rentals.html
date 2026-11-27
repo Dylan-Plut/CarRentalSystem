@@ -16,9 +16,26 @@
   <div class="car-info">
     <div class="between"><b>{{ r.name }}</b><span>#{{ r.id }}</span></div>
     <div class="small muted">{{ r.pickup_date }} → {{ r.return_date }} · {{ r.branch }}</div>
+    {% if r.original_return %}<div class="small"><span class="badge b-reserved">Extended</span> <span class="muted">was due {{ r.original_return }}</span></div>{% endif %}
     <div class="small">Total ${{ '%.2f' % r.total }}</div>
   </div>
 </div>
+{% if r.can_extend %}
+<details class="extend">
+  <summary>Extend rental</summary>
+  <form method="post" action="{{ url_for('extend_rental', reservation_id=r.id) }}"
+        data-current="{{ r.return_date }}" data-per-day="{{ r.per_day }}">
+    <label class="field">New return date
+      <input type="date" name="return_date" min="{{ r.extend_from }}" max="{{ r.extend_until }}" required>
+    </label>
+    <div class="small muted">Available until {{ r.extend_until }} · ${{ '%.2f' % r.per_day }}/day + tax</div>
+    <div class="line"><span class="ext-days">Pick a date to see the price</span><b class="ext-cost"></b></div>
+    <button class="btn btn-primary btn-block">Request extension</button>
+  </form>
+</details>
+{% else %}
+<p class="small muted extend-off">This rental can't be extended{% if r.vehicle_status != 'active' %} (vehicle due for maintenance){% else %}: the car is booked by another customer from {{ r.extend_until }}{% endif %}.</p>
+{% endif %}
 {% else %}
 <p class="muted">No upcoming rentals yet. <a href="{{ url_for('search') }}">Find a car</a></p>
 {% endfor %}
@@ -42,5 +59,21 @@
 <p class="muted">No past rentals yet. Completed rentals will appear here.</p>
 {% endfor %}
 
-<p class="small muted">Extensions and self-service returns are planned for a later sprint.</p>
+<p class="small muted">Self-service returns are planned for a later sprint. Questions? See <a href="{{ url_for('help_center') }}">Help</a>.</p>
+
+<script>
+  // Live price preview only; the server re-checks availability and recalculates the cost.
+  const taxRate = {{ tax_rate }};
+  document.querySelectorAll('.extend form').forEach(form => {
+    const input = form.querySelector('input[type=date]');
+    input.addEventListener('input', () => {
+      const extra = (new Date(input.value) - new Date(form.dataset.current)) / 86400000;
+      if (!(extra > 0)) { form.querySelector('.ext-days').textContent = 'Pick a date after your current return'; form.querySelector('.ext-cost').textContent = ''; return; }
+      const base = extra * Number(form.dataset.perDay);
+      const total = base + Math.round(base * taxRate * 100) / 100;
+      form.querySelector('.ext-days').textContent = `+${extra} day${extra > 1 ? 's' : ''} incl. tax`;
+      form.querySelector('.ext-cost').textContent = '$' + total.toFixed(2);
+    });
+  });
+</script>
 {% endblock %}
