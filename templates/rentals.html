@@ -17,7 +17,8 @@
     <div class="between"><b>{{ r.name }}</b><span>#{{ r.id }}</span></div>
     <div class="small muted">{{ r.pickup_date }} → {{ r.return_date }} · {{ r.branch }}</div>
     {% if r.original_return %}<div class="small"><span class="badge b-reserved">Extended</span> <span class="muted">was due {{ r.original_return }}</span></div>{% endif %}
-    <div class="small">Total ${{ '%.2f' % r.total }}</div>
+    <div class="between small"><span>Total ${{ '%.2f' % r.total }}</span>
+      {% if r.can_return %}<a class="btn btn-outline btn-sm" href="{{ url_for('submit_return', reservation_id=r.id) }}">Return vehicle</a>{% endif %}</div>
   </div>
 </div>
 {% if r.can_extend %}
@@ -59,7 +60,7 @@
 <p class="muted">No past rentals yet. Completed rentals will appear here.</p>
 {% endfor %}
 
-<p class="small muted">Self-service returns are planned for a later sprint. Questions? See <a href="{{ url_for('help_center') }}">Help</a>.</p>
+<p class="small muted">Questions? See <a href="{{ url_for('help_center') }}">Help</a>.</p>
 
 <script>
   // Live price preview only; the server re-checks availability and recalculates the cost.

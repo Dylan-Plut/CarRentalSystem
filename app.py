@@ -232,11 +232,11 @@ def help_center():
 def submit_return(reservation_id):
     db = get_db()
     reservation = db.execute(
-        """SELECT r.*, v.name, v.image, vr.id AS return_id
+        """SELECT r.*, v.name, v.image, v.plate, vr.id AS return_id
            FROM reservations r JOIN vehicles v ON v.id = r.vehicle_id
-           LEFT JOIN vehicle returns vr ON vr.reservation_id = r.id
+           LEFT JOIN vehicle_returns vr ON vr.reservation_id = r.id
            WHERE r.id = ? AND r.user_id = ?""",
-        [reservation_id, session[user_id]]).fetchone()
+        [reservation_id, session["user_id"]]).fetchone()
     if reservation is None:
         abort(404)
     if reservation["status"] != "confirmed" or reservation["pickup_date"] > date.today().isoformat():
@@ -254,11 +254,11 @@ def submit_return(reservation_id):
         except (TypeError, ValueError):
             flash("Enter a valid odometer reading and fuel level.")
             return render_template("return_form.html", r=reservation, form=form)
-        condition = form.get("vehicle condition")
+        condition = form.get("vehicle_condition")
         notes = (form.get("customer_notes") or "").strip()
         if odometer < 0:
             flash("Odometer reading cannot be negative")
-        elif not (0 <= fuel level <= 100):
+        elif not (0 <= fuel_level <= 100):
             flash("Fuel level must be between 0 and 100.")
         elif condition not in ("excellent", "good", "fair", "poor"):
             flash("Choose the vehicle's condition.")
@@ -275,9 +275,9 @@ def submit_return(reservation_id):
                 db.execute(
                     """INSERT INTO vehicle_returns
                        (reservation_id, vehicle_id, customer_id, actual_return_date,
-                        odometer, fuel_level, vehicle_condition, customer notes)
+                        odometer, fuel_level, vehicle_condition, customer_notes)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                    [reservation_id, reservation["vehicle_id"], session[user_id],
+                    [reservation_id, reservation["vehicle_id"], session["user_id"],
                      date.today().isoformat(), odometer, fuel_level, condition, notes])
                 db.commit()
                 flash("Return submitted. The vehicle will be available after staff inspection.", "ok")

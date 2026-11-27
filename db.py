@@ -8,7 +8,7 @@ from flask import current_app, g
 from werkzeug.security import generate_password_hash
 
 SCHEMA = Path(__file__).with_name("schema.sql")
-SCHEMA_VERSION = 3  # keep in step with the PRAGMA user_version at the end of schema.sql
+SCHEMA_VERSION = 4  # keep in step with the PRAGMA user_version at the end of schema.sql
 
 
 def get_db():

@@ -26,7 +26,8 @@ AVAILABLE_SQL = """
           WHERE r.vehicle_id = v.id
             AND r.status = 'confirmed'
             AND r.pickup_date < :dropoff
-            AND r.return_date > :pickup)
+            AND r.return_date > :pickup
+            -- a booking stops blocking the car once it was returned early and passed inspection
             AND NOT EXISTS (
                 SELECT 1 FROM vehicle_returns vr
                 WHERE vr.reservation_id = r.id
@@ -161,6 +162,7 @@ def upcoming_rentals(db, user_id, today):
                     WHERE e.reservation_id = r.id AND e.status = 'approved') AS original_return
            FROM reservations r JOIN vehicles v ON v.id = r.vehicle_id
            WHERE r.user_id = ? AND r.status = 'confirmed' AND r.return_date >= ?
+             AND NOT EXISTS (SELECT 1 FROM vehicle_returns vr WHERE vr.reservation_id = r.id)
            ORDER BY r.pickup_date""",
         [user_id, today.isoformat()]).fetchall()
     result = []
@@ -170,7 +172,8 @@ def upcoming_rentals(db, user_id, today):
         result.append({**dict(r), "extend_until": limit.isoformat(),
                        "extend_from": (date.fromisoformat(r["return_date"]) + timedelta(days=1)).isoformat(),
                        "can_extend": r["vehicle_status"] == "active" and limit > date.fromisoformat(r["return_date"]),
-                       "per_day": per_day})
+                       "per_day": per_day,
+                       "can_return": r["pickup_date"] <= today.isoformat()})
     return result
 
 
@@ -202,6 +205,8 @@ def check_extension(db, booking, car, new_return, today):
         raise ValueError("This rental has already ended, so it can't be extended.")
     if new_return <= current:
         raise ValueError("Choose a new return date after your current one.")
+    if db.execute("SELECT 1 FROM vehicle_returns WHERE reservation_id = ?", [booking["id"]]).fetchone():
+        raise ValueError("This vehicle has already been returned.")
     if car["status"] != "active":
         raise ValueError("This vehicle is due for maintenance and can't be kept longer. "
                          "Please return it on time or book another car.")

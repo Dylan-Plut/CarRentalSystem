@@ -253,5 +253,37 @@ class HelpCenterTests(BaseCase):
         self.assertIn('href="/help"', page)
 
 
+class VehicleReturnTests(BaseCase):
+    MIRAGE = 5  # Alex's Mirage, on rent since yesterday
+
+    def submit(self, rid=MIRAGE, **overrides):
+        data = {"odometer": "12345", "fuel_level": "80", "vehicle_condition": "good", "customer_notes": "All good"}
+        return self.client.post(f"/rentals/{rid}/return", data={**data, **overrides})
+
+    def test_customer_return_then_staff_inspection(self):
+        self.login("customer@example.com")
+        self.assertIn("Return vehicle", self.client.get("/rentals").get_data(as_text=True))
+        self.assertEqual(self.client.get(f"/rentals/{self.MIRAGE}/return").status_code, 200)
+        self.submit()
+        ret = self.query("SELECT * FROM vehicle_returns WHERE reservation_id = ?", [self.MIRAGE])[0]
+        self.assertEqual((ret["odometer"], ret["inspection_status"]), (12345, "pending"))
+        # Returned bookings can no longer be extended
+        self.client.post(f"/rentals/{self.MIRAGE}/extend", data={"return_date": day(4)})
+        self.assertEqual(self.query("SELECT return_date FROM reservations WHERE id = ?", [self.MIRAGE])[0][0], day(2))
+
+        self.login("staff@example.com")
+        self.assertIn("Mitsubishi Mirage", self.client.get("/staff/returns").get_data(as_text=True))
+        self.client.post(f"/staff/returns/{ret['id']}/inspect", data={"outcome": "passed"})
+        self.assertEqual(self.query("SELECT inspection_status FROM vehicle_returns")[0][0], "passed")
+        with self.app.app_context():  # returned early and passed, so the car is free again
+            self.assertTrue(rentals.is_available(database.get_db(), 1, TODAY, TODAY + timedelta(days=1)))
+
+    def test_return_rejects_bad_input_and_other_customers(self):
+        self.login("customer@example.com")
+        self.submit(fuel_level="150")
+        self.assertEqual(self.query("SELECT COUNT(*) FROM vehicle_returns")[0][0], 0)
+        self.assertEqual(self.submit(rid=1).status_code, 404)  # Sam's Civic
+
+
 if __name__ == "__main__":
     unittest.main()

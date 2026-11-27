@@ -70,5 +70,5 @@ Both features reuse code from earlier sprints rather than repeating it:
 
 - **Help Center (rest of SUP-1):** a *Contact staff* form so customers can send a question from the app, a staff inbox for replies, and letting staff edit FAQ entries from the portal instead of in code.
 - **Staff Reservations page:** listing bookings and extension requests (approved and denied) for staff. The data is already being saved in `extension_requests`.
-- **Self-Service Vehicle Return (INV-2):** still on hold until the security questions about customers checking cars in on their own are settled.
+- **Self-Service Vehicle Return (INV-2):** Matthew added the first version this sprint: customers submit odometer, fuel and condition from My Rentals, and staff inspect each return before the car goes back into the fleet. Once a car has been returned, it can no longer be extended. Still to do: photos at return and the extra security checks from the backlog.
 - **Payment for extensions:** the extra cost is added to the booking total, but as with original bookings no payment is taken yet. This is planned to go through a third-party payment processor.

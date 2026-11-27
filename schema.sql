@@ -1,3 +1,4 @@
+DROP TABLE IF EXISTS vehicle_returns;
 DROP TABLE IF EXISTS extension_requests;
 DROP TABLE IF EXISTS damage_reports;
 DROP TABLE IF EXISTS reservations;
@@ -19,7 +20,7 @@ CREATE TABLE vehicles (
     name         TEXT GENERATED ALWAYS AS (make || ' ' || model) VIRTUAL,  -- display name, e.g. "Toyota Corolla"
     year         INTEGER NOT NULL,
     plate        TEXT NOT NULL UNIQUE,
-    type         TEXT NOT NULL CHECK (type IN ('Compact', 'Sedan', 'SUV', 'Van')),
+    type         TEXT NOT NULL CHECK (type IN ('Compact', 'Sedan', 'SUV', 'Van', 'Sports Car')),
     seats        INTEGER NOT NULL CHECK (seats > 0),
     daily_rate   REAL NOT NULL CHECK (daily_rate > 0),
     transmission TEXT NOT NULL,
@@ -89,4 +90,4 @@ CREATE TABLE vehicle_returns (
 );
 
 -- Bumped whenever the tables change, so db.py knows to rebuild an older rental.db.
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
