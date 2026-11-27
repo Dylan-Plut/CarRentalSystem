@@ -1,7 +1,7 @@
 """Booking, search and inventory rules, kept apart from the Flask routes so they can be tested directly."""
 from datetime import date, timedelta
 
-VEHICLE_TYPES = ["Compact", "Sedan", "SUV", "Van"]
+VEHICLE_TYPES = ["Compact", "Sedan", "SUV", "Van","Sports Car"]
 BRANCH = "Waterloo – King St N"
 TAX_RATE = 0.13
 MAX_RENTAL_DAYS = 30
@@ -27,6 +27,11 @@ AVAILABLE_SQL = """
             AND r.status = 'confirmed'
             AND r.pickup_date < :dropoff
             AND r.return_date > :pickup)
+            AND NOT EXISTS (
+                SELECT 1 FROM vehicle_returns vr
+                WHERE vr.reservation_id = r.id
+                  AND vr.inspection_status = 'passed'
+                  AND vr.actual_return_date <= :pickup))
 """
 
 
@@ -85,8 +90,13 @@ def inventory(db, today):
     vehicles = db.execute(
         "SELECT * FROM vehicles WHERE status != 'retired' ORDER BY type, model").fetchall()
     bookings = db.execute(
-        "SELECT vehicle_id, pickup_date, return_date FROM reservations"
-        " WHERE status = 'confirmed' AND return_date >= ? ORDER BY pickup_date",
+        """SELECT r.vehicle_id, r.pickup_date, r.return_date,
+                  vr.inspection_status AS return_status
+           FROM reservations r
+           LEFT JOIN vehicle_returns vr ON vr.reservation_id = r.id
+           WHERE r.status = 'confirmed' AND r.return_date >= ?
+             AND (vr.id IS NULL OR vr.inspection_status != 'passed')
+           ORDER BY r.pickup_date""",
         [today.isoformat()]).fetchall()
 
     by_vehicle = {}
@@ -130,8 +140,10 @@ def rental_history(db, user_id, today):
     rows = db.execute(
         """SELECT r.id, r.pickup_date, r.return_date, r.total, r.status, r.extras, r.branch,
                   v.name, v.year, v.type, v.plate, v.image
+                  , vr.actual_return_date, vr.inspection_status
            FROM reservations r JOIN vehicles v ON v.id = r.vehicle_id
-           WHERE r.user_id = ? AND (r.return_date < ? OR r.status = 'cancelled')
+           LEFT JOIN vehicle_returns vr ON vr.reservation_id = r.id
+           WHERE r.user_id = ? AND (r.return_date < ? OR r.status = 'cancelled' OR vr.id IS NOT NULL)
            ORDER BY r.pickup_date DESC, r.id DESC""",
         [user_id, today.isoformat()]).fetchall()
     return [{**dict(r), "days": (date.fromisoformat(r["return_date"])

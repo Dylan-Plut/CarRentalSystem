@@ -70,5 +70,23 @@ CREATE TABLE extension_requests (
 CREATE INDEX idx_reservations_vehicle ON reservations(vehicle_id, pickup_date, return_date);
 CREATE INDEX idx_reservations_user ON reservations(user_id, pickup_date);
 
+-- table for values correlated to returning a vehicle.
+CREATE TABLE vehicle_returns (
+    id                  INTEGER PRIMARY KEY,
+    reservation_id      INTEGER NOT NULL UNIQUE REFERENCES reservations(id),
+    vehicle_id          INTEGER NOT NULL REFERENCES vehicles(id),
+    customer_id         INTEGER NOT NULL REFERENCES users(id),
+    actual_return_date  TEXT NOT NULL DEFAULT (date('now', 'localtime')),
+    odometer            INTEGER NOT NULL CHECK (odometer >= 0),
+    fuel_level          INTEGER NOT NULL CHECK (fuel_level BETWEEN 0 AND 100),
+    vehicle_condition   TEXT NOT NULL CHECK (vehicle_condition IN ('excellent', 'good', 'fair', 'poor')),
+    customer_notes      TEXT NOT NULL DEFAULT '',
+    inspection_status   TEXT NOT NULL DEFAULT 'pending'
+                        CHECK (inspection_status IN ('pending', 'passed', 'maintenance')),
+    inspection_notes    TEXT NOT NULL DEFAULT '',
+    inspected_by        INTEGER REFERENCES users(id),
+    inspected_at        TEXT
+);
+
 -- Bumped whenever the tables change, so db.py knows to rebuild an older rental.db.
 PRAGMA user_version = 3;

@@ -1,0 +1,31 @@
+{% extends "base_customer.html" %}
+{% block title %}Return vehicle{% endblock %}
+{% block header %}<a class="back" href="{{ url_for('my_rentals') }}">‹</a> Return vehicle{% endblock %}
+{% block content %}
+<div class="booking">
+  <b>{{ r.name }}</b>
+  <div class="small muted">Booking #{{ r.id }} · {{ r.plate }}</div>
+  <div class="small muted">Booked return date: {{ r.return_date }}</div>
+</div>
+<p class="muted small">Enter the vehicle details below. Staff will inspect the vehicle before it becomes available again.</p>
+<form method="post">
+  <label class="field">Current odometer reading (km)
+    <input type="number" name="odometer" min="0" step="1" required value="{{ form.get('odometer', '') }}">
+  </label>
+  <label class="field">Fuel level (%)
+    <input type="number" name="fuel_level" min="0" max="100" step="1" required value="{{ form.get('fuel_level', '') }}">
+  </label>
+  <label class="field">Vehicle condition
+    <select name="vehicle_condition" required>
+      <option value="">Choose condition</option>
+      {% for value, label in [('excellent', 'Excellent'), ('good', 'Good'), ('fair', 'Fair'), ('poor', 'Poor')] %}
+      <option value="{{ value }}" {{ 'selected' if form.get('vehicle_condition') == value }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label class="field">Additional notes (optional)
+    <textarea name="customer_notes" rows="4" maxlength="500" placeholder="Describe any issues or additional information">{{ form.get('customer_notes', '') }}</textarea>
+  </label>
+  <button class="btn btn-primary btn-block" type="submit">Submit return details</button>
+</form>
+{% endblock %}

@@ -227,6 +227,65 @@ def help_center():
     return render_template("help.html", faq=support.faq())
 
 
+@app.route("/rentals/<int:reservation_id>/return", methods=["GET", "POST"])
+@login_required("customer")
+def submit_return(reservation_id):
+    db = get_db()
+    reservation = db.execute(
+        """SELECT r.*, v.name, v.image, vr.id AS return_id
+           FROM reservations r JOIN vehicles v ON v.id = r.vehicle_id
+           LEFT JOIN vehicle returns vr ON vr.reservation_id = r.id
+           WHERE r.id = ? AND r.user_id = ?""",
+        [reservation_id, session[user_id]]).fetchone()
+    if reservation is None:
+        abort(404)
+    if reservation["status"] != "confirmed" or reservation["pickup_date"] > date.today().isoformat():
+        flash("This rental is not eligible for a return yet.")
+        return redirect(url_for("my_rentals"))
+    if reservation["return_id"]:
+        flash("A return has already been submitted for this rental.")
+        return redirect(url_for("my_rentals"))
+
+    if request.method == "POST":
+        form = request.form
+        try:
+            odometer = int(form.get("odometer", ""))
+            fuel_level = int(form.get("fuel_level", ""))
+        except (TypeError, ValueError):
+            flash("Enter a valid odometer reading and fuel level.")
+            return render_template("return_form.html", r=reservation, form=form)
+        condition = form.get("vehicle condition")
+        notes = (form.get("customer_notes") or "").strip()
+        if odometer < 0:
+            flash("Odometer reading cannot be negative")
+        elif not (0 <= fuel level <= 100):
+            flash("Fuel level must be between 0 and 100.")
+        elif condition not in ("excellent", "good", "fair", "poor"):
+            flash("Choose the vehicle's condition.")
+        elif len(notes) > 500:
+            flash("Notes must be 500 characters or fewer.")
+        else:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT id FROM vehicle_returns WHERE reservation_id = ?", [reservation_id]).fetchone()
+            if existing:
+                db.rollback()
+                flash("A return has already been submitted for this rental.")
+            else:
+                db.execute(
+                    """INSERT INTO vehicle_returns
+                       (reservation_id, vehicle_id, customer_id, actual_return_date,
+                        odometer, fuel_level, vehicle_condition, customer notes)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    [reservation_id, reservation["vehicle_id"], session[user_id],
+                     date.today().isoformat(), odometer, fuel_level, condition, notes])
+                db.commit()
+                flash("Return submitted. The vehicle will be available after staff inspection.", "ok")
+                return redirect(url_for("my_rentals"))
+        return render_template("return_form.html", r=reservation, form=form)
+
+    return render_template("return_form.html", r=reservation, form={})
+
 # ---------- Staff portal ----------
 
 @app.get("/staff")
@@ -373,6 +432,73 @@ def retire_vehicle(vehicle_id):
     flash(f"{car['name']} retired. It no longer appears to customers.", "ok")
     return redirect(url_for("fleet", vehicle=vehicle_id, show="all"))
 
+
+@app.get("/staff/returns")
+@login_required("staff")
+def staff_returns():
+    db = get_db()
+    pending = db.execute(
+        """SELECT vr.*, r.pickup_date, r.return_date, r.branch,
+                  v.name, v.plate, u.name AS customer_name, u.email AS customer_email
+           FROM vehicle_returns vr
+           JOIN reservations r ON r.id = vr.reservation_id
+           JOIN vehicles v ON v.id = vr.vehicle_id
+           JOIN users u ON u.id = vr.customer_id
+           WHERE vr.inspection_status = 'pending'
+           ORDER BY vr.actual_return_date, vr.id"""
+    ).fetchall()
+    recent = db.execute(
+        """SELECT vr.*, v.name, v.plate, u.name AS customer_name, s.name AS inspector_name
+           FROM vehicle_returns vr
+           JOIN vehicles v ON v.id = vr.vehicle_id
+           JOIN users u ON u.id = vr.customer_id
+           LEFT JOIN users s ON s.id = vr.inspected_by
+           WHERE vr.inspection_status != 'pending'
+           ORDER BY vr.inspected_at DESC LIMIT 20"""
+    ).fetchall()
+    return render_template("staff_returns.html", pending=pending, recent=recent)
+
+
+@app.post("/staff/returns/<int:return_id>/inspect")
+@login_required("staff")
+def inspect_return(return_id):
+    outcome = request.form.get("outcome")
+    notes = (request.form.get("inspection_notes") or "").strip()
+    if outcome not in ("passed", "maintenance") or len(notes) > 500:
+        abort(400)
+    db = get_db()
+    db.execute("BEGIN IMMEDIATE")
+    returned = db.execute(
+        "SELECT * FROM vehicle_returns WHERE id = ? AND inspection_status = 'pending'",
+        [return_id]).fetchone()
+    if returned is None:
+        db.rollback()
+        flash("This return has already been inspected or does not exist.")
+        return redirect(url_for("staff_returns"))
+
+    db.execute(
+        """UPDATE vehicle_returns
+           SET inspection_status = ?, inspection_notes = ?, inspected_by = ?,
+               inspected_at = CURRENT_TIMESTAMP
+           WHERE id = ?""",
+        [outcome, notes, session["user_id"], return_id])
+    if outcome == "passed":
+        db.execute("UPDATE vehicles SET status = 'active' WHERE id = ? AND status != 'retired'",
+                   [returned["vehicle_id"]])
+    else:
+        db.execute("UPDATE vehicles SET status = 'maintenance' WHERE id = ? AND status != 'retired'",
+                   [returned["vehicle_id"]])
+        description = notes or (
+            f"Customer return inspection marked vehicle condition as {returned['vehicle_condition']}.")
+        db.execute(
+            """INSERT INTO damage_reports (vehicle_id, area, kind, description, source)
+               VALUES (?, 'Other', 'Other', ?, 'customer')""",
+            [returned["vehicle_id"], description[:500]])
+    db.commit()
+    flash("Return inspection saved. " +
+          ("Vehicle is back in the available fleet." if outcome == "passed"
+           else "Vehicle has been moved to maintenance."), "ok")
+    return redirect(url_for("staff_returns"))
 
 @app.get("/staff/reports")
 @login_required("staff")
