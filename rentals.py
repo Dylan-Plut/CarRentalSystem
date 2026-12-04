@@ -27,11 +27,12 @@ AVAILABLE_SQL = """
             AND r.status = 'confirmed'
             AND r.pickup_date < :dropoff
             AND r.return_date > :pickup
-            -- a booking stops blocking the car once it was returned early and passed inspection
+            -- a booking stops blocking the car once it was returned early and inspected
+            -- (a car that failed inspection is held by its 'maintenance' status instead)
             AND NOT EXISTS (
                 SELECT 1 FROM vehicle_returns vr
                 WHERE vr.reservation_id = r.id
-                  AND vr.inspection_status = 'passed'
+                  AND vr.inspection_status != 'pending'
                   AND vr.actual_return_date <= :pickup))
 """
 
@@ -95,8 +96,8 @@ def inventory(db, today):
                   vr.inspection_status AS return_status
            FROM reservations r
            LEFT JOIN vehicle_returns vr ON vr.reservation_id = r.id
-           WHERE r.status = 'confirmed' AND r.return_date >= ?
-             AND (vr.id IS NULL OR vr.inspection_status != 'passed')
+           WHERE r.status = 'confirmed'
+             AND ((vr.id IS NULL AND r.return_date >= ?) OR vr.inspection_status = 'pending')
            ORDER BY r.pickup_date""",
         [today.isoformat()]).fetchall()
 
@@ -109,11 +110,15 @@ def inventory(db, today):
     rows = []
     for v in vehicles:
         booked = by_vehicle.get(v["id"], [])
+        returned = next((b for b in booked if b["return_status"] == "pending"), None)
+        booked = [b for b in booked if b["return_status"] is None]
         current = next((b for b in booked if b["pickup_date"] <= today_s), None)
         upcoming = next((b for b in booked if b["pickup_date"] > today_s), None)
 
         if v["status"] == "maintenance":
             status, next_booking = "Maintenance", "—"
+        elif returned:
+            status, next_booking = "Awaiting inspection", upcoming["pickup_date"] if upcoming else "None"
         elif current:
             status, next_booking = "On rent", f"Due {current['return_date']}"
         elif upcoming and upcoming["pickup_date"] <= soon:
@@ -255,6 +260,60 @@ def check_extension(db, booking, car, new_return, today):
                          f"The latest you can extend to is {limit}.")
     extras = [e for e in booking["extras"].split(",") if e in EXTRAS]
     return quote(car, current, new_return, extras)
+
+
+# ---------- Reservations (staff) ----------
+
+RESERVATION_VIEWS = {"current": "Upcoming & on rent", "past": "Completed", "cancelled": "Cancelled", "all": "All"}
+
+
+def booking_state(row, today):
+    """Plain-language status of a booking for the staff Reservations page."""
+    if row["status"] == "cancelled":
+        return "Cancelled"
+    if row["return_status"] == "pending":
+        return "Awaiting inspection"
+    if row["return_status"] or row["return_date"] < today:
+        return "Completed"
+    return "On rent" if row["pickup_date"] <= today else "Upcoming"
+
+
+def staff_reservations(db, today, view="current", q=""):
+    """Bookings for the staff Reservations page, filtered by view and a customer / car / booking search."""
+    t = today.isoformat()
+    where = {
+        "current": "r.status = 'confirmed' AND vr.id IS NULL AND r.return_date >= :t",
+        "past": "r.status = 'confirmed' AND (vr.id IS NOT NULL OR r.return_date < :t)",
+        "cancelled": "r.status = 'cancelled'",
+    }.get(view, "1 = 1")
+    order = "r.pickup_date" if view == "current" else "r.pickup_date DESC"
+    rows = db.execute(
+        f"""SELECT r.*, v.name, v.plate, u.name AS customer_name, u.email AS customer_email,
+                   vr.inspection_status AS return_status,
+                   (SELECT MIN(e.old_return_date) FROM extension_requests e
+                     WHERE e.reservation_id = r.id AND e.status = 'approved') AS original_return
+            FROM reservations r
+            JOIN vehicles v ON v.id = r.vehicle_id
+            JOIN users u ON u.id = r.user_id
+            LEFT JOIN vehicle_returns vr ON vr.reservation_id = r.id
+            WHERE {where}
+              AND (:q = '' OR u.name LIKE :like OR u.email LIKE :like OR v.name LIKE :like
+                   OR v.plate LIKE :like OR CAST(r.id AS TEXT) = :q)
+            ORDER BY {order}, r.id""",
+        {"t": t, "q": q, "like": f"%{q}%"}).fetchall()
+    return [{**dict(r), "state": booking_state(r, t),
+             "can_cancel": r["status"] == "confirmed" and r["pickup_date"] > t} for r in rows]
+
+
+def extension_log(db, limit=50):
+    """Most recent extension requests, approved and denied, newest first."""
+    return db.execute(
+        """SELECT e.*, r.user_id, v.name, v.plate, u.name AS customer_name
+           FROM extension_requests e
+           JOIN reservations r ON r.id = e.reservation_id
+           JOIN vehicles v ON v.id = r.vehicle_id
+           JOIN users u ON u.id = r.user_id
+           ORDER BY e.requested_at DESC, e.id DESC LIMIT ?""", [limit]).fetchall()
 
 
 # ---------- Fleet management (staff) ----------

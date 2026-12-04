@@ -1,3 +1,5 @@
+DROP TABLE IF EXISTS faq_entries;
+DROP TABLE IF EXISTS support_messages;
 DROP TABLE IF EXISTS vehicle_returns;
 DROP TABLE IF EXISTS extension_requests;
 DROP TABLE IF EXISTS damage_reports;
@@ -65,7 +67,7 @@ CREATE TABLE extension_requests (
     status             TEXT NOT NULL CHECK (status IN ('approved', 'denied')),
     extra_cost         REAL NOT NULL DEFAULT 0,
     reason             TEXT NOT NULL DEFAULT '',  -- why it was denied, shown to the customer
-    requested_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    requested_at       TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 
 CREATE INDEX idx_reservations_vehicle ON reservations(vehicle_id, pickup_date, return_date);
@@ -89,5 +91,32 @@ CREATE TABLE vehicle_returns (
     inspected_at        TEXT
 );
 
+-- Help center (SUP-1): questions customers send to staff from the Help page, and staff replies.
+CREATE TABLE support_messages (
+    id              INTEGER PRIMARY KEY,
+    user_id         INTEGER NOT NULL REFERENCES users(id),
+    reservation_id  INTEGER REFERENCES reservations(id),  -- optional booking the question is about
+    subject         TEXT NOT NULL,
+    body            TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'answered')),
+    reply           TEXT NOT NULL DEFAULT '',
+    replied_by      INTEGER REFERENCES users(id),
+    replied_at      TEXT,
+    customer_seen   INTEGER NOT NULL DEFAULT 1,  -- 0 while a staff reply is unread by the customer
+    created_at      TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE INDEX idx_support_messages_status ON support_messages(status, created_at);
+
+-- Help center FAQ, editable by staff. Answers may use {max_days}, {tax}, {extras} and {branch},
+-- which are filled in from the booking rules in rentals.py when the page is shown.
+CREATE TABLE faq_entries (
+    id        INTEGER PRIMARY KEY,
+    topic     TEXT NOT NULL,
+    question  TEXT NOT NULL,
+    answer    TEXT NOT NULL,
+    position  INTEGER NOT NULL DEFAULT 0
+);
+
 -- Bumped whenever the tables change, so db.py knows to rebuild an older rental.db.
-PRAGMA user_version = 4;
+PRAGMA user_version = 5;

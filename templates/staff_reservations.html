@@ -1,0 +1,74 @@
+{% extends "base_staff.html" %}
+{% block title %}Reservations{% endblock %}
+{% block content %}
+<div class="between"><h1>Reservations</h1><span class="muted">{{ today }}</span></div>
+
+<div class="stats">
+  <div class="stat">Bookings shown<b>{{ rows|length }}</b></div>
+  <div class="stat">Extensions approved<b>{{ summary.approved }}</b></div>
+  <div class="stat warn">Extensions denied<b>{{ summary.denied }}</b></div>
+  <div class="stat">Extension revenue<b>${{ '%.2f' % summary.revenue }}</b></div>
+</div>
+
+<div class="card">
+  <form class="between toolbar" method="get">
+    <b>Bookings</b>
+    <div class="toolbar">
+      <select name="view" onchange="this.form.submit()" aria-label="Which bookings">
+        {% for key, label in views.items() %}<option value="{{ key }}" {{ 'selected' if f.view == key }}>{{ label }}</option>{% endfor %}
+      </select>
+      <input type="search" name="q" value="{{ f.q }}" placeholder="Customer, car, plate or booking #">
+    </div>
+  </form>
+  <table>
+    <thead><tr><th>#</th><th>CUSTOMER</th><th>VEHICLE</th><th>PICK-UP</th><th>RETURN</th><th>TOTAL</th><th>STATUS</th><th></th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td>{{ r.id }}</td>
+        <td><b>{{ r.customer_name }}</b><br><span class="small muted">{{ r.customer_email }}</span></td>
+        <td>{{ r.name }}<br><span class="small muted">{{ r.plate }}</span></td>
+        <td>{{ r.pickup_date }}</td>
+        <td>{{ r.return_date }}{% if r.original_return %}<br><span class="badge b-reserved">Extended</span> <span class="small muted">was {{ r.original_return }}</span>{% endif %}</td>
+        <td>${{ '%.2f' % r.total }}</td>
+        <td><span class="badge b-{{ r.state|lower|replace(' ', '') }}">{{ r.state }}</span></td>
+        <td>
+          {% if r.can_cancel %}
+          <form method="post" action="{{ url_for('cancel_reservation', reservation_id=r.id) }}"
+                onsubmit="return confirm('Cancel booking #{{ r.id }} for {{ r.customer_name }}?')">
+            <input type="hidden" name="view" value="{{ f.view }}"><input type="hidden" name="q" value="{{ f.q }}">
+            <button class="btn btn-warn btn-sm">Cancel</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="8" class="muted">No bookings match.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="card" style="margin-top: 20px;">
+  <b>Extension requests</b>
+  <p class="small muted">Every extension a customer has asked for from My Rentals, approved or denied, newest first.</p>
+  <table>
+    <thead><tr><th>REQUESTED</th><th>BOOKING</th><th>CUSTOMER</th><th>VEHICLE</th><th>RETURN DATE</th><th>RESULT</th><th>DETAILS</th></tr></thead>
+    <tbody>
+    {% for e in extensions %}
+      <tr>
+        <td style="white-space: nowrap;">{{ e.requested_at[:16] }}</td>
+        <td>#{{ e.reservation_id }}</td>
+        <td>{{ e.customer_name }}</td>
+        <td>{{ e.name }}<br><span class="small muted">{{ e.plate }}</span></td>
+        <td style="white-space: nowrap;">{{ e.old_return_date }} → {{ e.requested_return }}</td>
+        <td>{% if e.status == 'approved' %}<span class="badge b-available">Approved</span>{% else %}<span class="badge b-maintenance">Denied</span>{% endif %}</td>
+        <td class="small">{% if e.status == 'approved' %}+${{ '%.2f' % e.extra_cost }}{% else %}{{ e.reason }}{% endif %}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">No extension requests yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

@@ -1,8 +1,9 @@
-"""Car Rental System – Sprint 03 (Group 31).
+"""Car Rental System (Group 31).
 
 Customer app: sign in, search & filter cars, view details, reserve, rental history, rental extensions,
-help center / FAQ.
+self-service returns, help center (FAQ and messages to staff).
 Staff portal: vehicle availability dashboard, fleet management (add / edit / retire) with damage log,
+reservations and extension requests, return inspections, customer messages, FAQ editor,
 vehicle utilization report.
 """
 import os
@@ -37,7 +38,19 @@ database.init_app(app)
 
 @app.context_processor
 def template_globals():
-    return {"today": date.today().isoformat(), "branch": rentals.BRANCH}
+    values = {"today": date.today().isoformat(), "branch": rentals.BRANCH}
+    role = session.get("role")
+    if role == "customer":
+        values["unread_replies"] = get_db().execute(
+            "SELECT COUNT(*) FROM support_messages WHERE user_id = ? AND customer_seen = 0",
+            [session["user_id"]]).fetchone()[0]
+    elif role == "staff":
+        db = get_db()
+        values["open_messages"] = db.execute(
+            "SELECT COUNT(*) FROM support_messages WHERE status = 'open'").fetchone()[0]
+        values["pending_returns"] = db.execute(
+            "SELECT COUNT(*) FROM vehicle_returns WHERE inspection_status = 'pending'").fetchone()[0]
+    return values
 
 
 @app.template_filter("extra_name")
@@ -233,7 +246,47 @@ def extend_rental(reservation_id):
 
 @app.get("/help")
 def help_center():
-    return render_template("help.html", faq=support.faq())
+    db = get_db()
+    messages, bookings = [], []
+    if session.get("role") == "customer":
+        messages = db.execute(
+            """SELECT m.*, v.name AS vehicle_name FROM support_messages m
+               LEFT JOIN reservations r ON r.id = m.reservation_id
+               LEFT JOIN vehicles v ON v.id = r.vehicle_id
+               WHERE m.user_id = ? ORDER BY m.created_at DESC, m.id DESC""",
+            [session["user_id"]]).fetchall()
+        bookings = customer_bookings(db, session["user_id"])
+        # Opening the Help page counts as reading any new replies.
+        db.execute("UPDATE support_messages SET customer_seen = 1 WHERE user_id = ? AND customer_seen = 0",
+                   [session["user_id"]])
+        db.commit()
+    return render_template("help.html", faq=support.faq(db), messages=messages, bookings=bookings,
+                           limits={"subject": support.SUBJECT_MAX, "body": support.MESSAGE_MAX})
+
+
+def customer_bookings(db, user_id):
+    """A customer's bookings, newest first, for the 'Which booking?' list on the contact form."""
+    return db.execute(
+        """SELECT r.id, r.pickup_date, r.return_date, v.name FROM reservations r
+           JOIN vehicles v ON v.id = r.vehicle_id WHERE r.user_id = ?
+           ORDER BY r.pickup_date DESC""", [user_id]).fetchall()
+
+
+@app.post("/help/messages")
+@login_required("customer")
+def send_message():
+    db = get_db()
+    bookings = customer_bookings(db, session["user_id"])
+    try:
+        subject, body, booking = support.parse_message(request.form, {b["id"] for b in bookings})
+    except ValueError as e:
+        flash(str(e))
+        return redirect(url_for("help_center", _anchor="contact"))
+    db.execute("INSERT INTO support_messages (user_id, reservation_id, subject, body) VALUES (?, ?, ?, ?)",
+               [session["user_id"], booking, subject, body])
+    db.commit()
+    flash("Message sent. Staff will reply here on the Help page.", "ok")
+    return redirect(url_for("help_center", _anchor="messages"))
 
 
 @app.route("/rentals/<int:reservation_id>/return", methods=["GET", "POST"])
@@ -555,6 +608,138 @@ def inspect_return(return_id):
           ("Vehicle is back in the available fleet." if outcome == "passed"
            else "Vehicle has been moved to maintenance."), "ok")
     return redirect(url_for("staff_returns"))
+
+# ---------- Reservations and extension requests (staff) ----------
+
+@app.get("/staff/reservations")
+@login_required("staff")
+def staff_reservations():
+    db = get_db()
+    view = request.args.get("view", "current")
+    if view not in rentals.RESERVATION_VIEWS:
+        view = "current"
+    q = request.args.get("q", "").strip()
+    rows = rentals.staff_reservations(db, date.today(), view, q)
+    summary = db.execute(
+        """SELECT COALESCE(SUM(status = 'approved'), 0) AS approved,
+                  COALESCE(SUM(status = 'denied'), 0) AS denied,
+                  COALESCE(SUM(extra_cost), 0) AS revenue FROM extension_requests""").fetchone()
+    return render_template("staff_reservations.html", rows=rows, extensions=rentals.extension_log(db),
+                           summary=summary, views=rentals.RESERVATION_VIEWS, f={"view": view, "q": q})
+
+
+@app.post("/staff/reservations/<int:reservation_id>/cancel")
+@login_required("staff")
+def cancel_reservation(reservation_id):
+    db = get_db()
+    cur = db.execute(
+        "UPDATE reservations SET status = 'cancelled'"
+        " WHERE id = ? AND status = 'confirmed' AND pickup_date > ?",
+        [reservation_id, date.today().isoformat()])
+    db.commit()
+    if cur.rowcount:
+        flash(f"Booking #{reservation_id} cancelled. The car is free for those dates again.", "ok")
+    else:
+        flash(f"Booking #{reservation_id} can't be cancelled. Only confirmed bookings that haven't "
+              "been picked up yet can be cancelled.")
+    return redirect(url_for("staff_reservations", view=request.form.get("view", "current"),
+                            q=request.form.get("q", "")))
+
+
+# ---------- Customer messages and FAQ editor (staff, SUP-1) ----------
+
+@app.get("/staff/messages")
+@login_required("staff")
+def staff_messages():
+    show = "answered" if request.args.get("show") == "answered" else "open"
+    order = "m.created_at, m.id" if show == "open" else "m.replied_at DESC, m.id DESC"
+    messages = get_db().execute(
+        """SELECT m.*, u.name AS customer_name, u.email AS customer_email, s.name AS staff_name,
+                  r.pickup_date, r.return_date, r.status AS booking_status, v.name AS vehicle_name
+           FROM support_messages m
+           JOIN users u ON u.id = m.user_id
+           LEFT JOIN users s ON s.id = m.replied_by
+           LEFT JOIN reservations r ON r.id = m.reservation_id
+           LEFT JOIN vehicles v ON v.id = r.vehicle_id
+           WHERE m.status = ? ORDER BY """ + order, [show]).fetchall()
+    return render_template("staff_messages.html", messages=messages, show=show,
+                           reply_max=support.MESSAGE_MAX)
+
+
+@app.post("/staff/messages/<int:message_id>/reply")
+@login_required("staff")
+def reply_message(message_id):
+    try:
+        reply = support.parse_reply(request.form)
+    except ValueError as e:
+        flash(str(e))
+        return redirect(url_for("staff_messages", _anchor=f"m{message_id}"))
+    db = get_db()
+    cur = db.execute(
+        """UPDATE support_messages SET status = 'answered', reply = ?, replied_by = ?,
+                  replied_at = datetime('now', 'localtime'), customer_seen = 0
+           WHERE id = ? AND status = 'open'""",
+        [reply, session["user_id"], message_id])
+    db.commit()
+    if cur.rowcount:
+        flash("Reply sent. The customer will see it on their Help page.", "ok")
+    else:
+        flash("This message has already been answered.")
+    return redirect(url_for("staff_messages"))
+
+
+@app.get("/staff/faq")
+@login_required("staff")
+def staff_faq():
+    groups = support.faq_entries(get_db())
+    return render_template("staff_faq.html", groups=groups, topics=[t for t, _ in groups],
+                           placeholders=support.rule_values(), fill=support.fill,
+                           limits={"topic": support.TOPIC_MAX, "question": support.QUESTION_MAX,
+                                   "answer": support.ANSWER_MAX})
+
+
+@app.post("/staff/faq")
+@login_required("staff")
+def add_faq():
+    try:
+        topic, question, answer = support.parse_faq(request.form)
+    except ValueError as e:
+        flash(str(e))
+        return redirect(url_for("staff_faq", _anchor="new"))
+    db = get_db()
+    # A new question goes at the end of its topic, or at the end of the page for a new topic.
+    position = db.execute(
+        "SELECT COALESCE((SELECT MAX(position) FROM faq_entries WHERE topic = ?),"
+        " (SELECT MAX(position) FROM faq_entries), 0) + 1", [topic]).fetchone()[0]
+    cur = db.execute("INSERT INTO faq_entries (topic, question, answer, position) VALUES (?, ?, ?, ?)",
+                     [topic, question, answer, position])
+    db.commit()
+    flash("Question added to the help center.", "ok")
+    return redirect(url_for("staff_faq", _anchor=f"faq{cur.lastrowid}"))
+
+
+@app.post("/staff/faq/<int:entry_id>")
+@login_required("staff")
+def edit_faq(entry_id):
+    db = get_db()
+    if request.form.get("action") == "delete":
+        db.execute("DELETE FROM faq_entries WHERE id = ?", [entry_id])
+        db.commit()
+        flash("Question removed from the help center.", "ok")
+        return redirect(url_for("staff_faq"))
+    try:
+        topic, question, answer = support.parse_faq(request.form)
+    except ValueError as e:
+        flash(str(e))
+        return redirect(url_for("staff_faq", _anchor=f"faq{entry_id}"))
+    cur = db.execute("UPDATE faq_entries SET topic = ?, question = ?, answer = ? WHERE id = ?",
+                     [topic, question, answer, entry_id])
+    db.commit()
+    if not cur.rowcount:
+        abort(404)
+    flash("FAQ saved. The help center shows the change straight away.", "ok")
+    return redirect(url_for("staff_faq", _anchor=f"faq{entry_id}"))
+
 
 @app.get("/staff/reports")
 @login_required("staff")

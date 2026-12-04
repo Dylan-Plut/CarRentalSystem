@@ -1,0 +1,40 @@
+{% extends "base_staff.html" %}
+{% block title %}Messages{% endblock %}
+{% block content %}
+<div class="between">
+  <div><h1>Customer messages</h1><p class="muted">Questions customers send from the Help page. Replies appear on the customer's Help page.</p></div>
+  <div class="toolbar">
+    <a class="btn btn-sm {{ 'btn-primary' if show == 'open' else 'btn-outline' }}" href="{{ url_for('staff_messages') }}">Open ({{ open_messages }})</a>
+    <a class="btn btn-sm {{ 'btn-primary' if show == 'answered' else 'btn-outline' }}" href="{{ url_for('staff_messages', show='answered') }}">Answered</a>
+  </div>
+</div>
+
+{% for m in messages %}
+<div class="card" id="m{{ m.id }}" style="margin: 12px 0;">
+  <div class="between">
+    <div><b>{{ m.subject }}</b></div>
+    <span class="small muted">Message #{{ m.id }} · {{ m.created_at[:16] }}</span>
+  </div>
+  <div class="small muted">{{ m.customer_name }} ({{ m.customer_email }})
+    {% if m.reservation_id %} · Booking #{{ m.reservation_id }}: {{ m.vehicle_name }}, {{ m.pickup_date }} → {{ m.return_date }}{% if m.booking_status == 'cancelled' %} (cancelled){% endif %}
+    · <a href="{{ url_for('staff_reservations', view='all', q=m.reservation_id) }}">Open booking</a>{% endif %}
+  </div>
+  <p class="msg-body">{{ m.body }}</p>
+  {% if m.status == 'open' %}
+  <form method="post" action="{{ url_for('reply_message', message_id=m.id) }}" class="log-form">
+    <label class="field">Reply
+      <textarea name="reply" rows="3" maxlength="{{ reply_max }}" required placeholder="Write a reply to {{ m.customer_name }}"></textarea>
+    </label>
+    <button class="btn btn-primary">Send reply</button>
+  </form>
+  {% else %}
+  <div class="reply">
+    <div class="small muted">Replied by {{ m.staff_name or 'staff' }} · {{ m.replied_at[:16] }}</div>
+    <p class="msg-body">{{ m.reply }}</p>
+  </div>
+  {% endif %}
+</div>
+{% else %}
+<div class="card"><p class="muted">{{ 'No open messages. You are all caught up.' if show == 'open' else 'No answered messages yet.' }}</p></div>
+{% endfor %}
+{% endblock %}

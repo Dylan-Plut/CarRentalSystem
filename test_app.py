@@ -164,7 +164,8 @@ class UtilizationReportTests(BaseCase):
     def test_report_counts_match_hand_calculation(self):
         with self.app.app_context():
             db = database.get_db()
-            db.execute("DELETE FROM reservations")
+            for table in ("extension_requests", "support_messages", "vehicle_returns", "reservations"):
+                db.execute(f"DELETE FROM {table}")
             db.executemany(
                 "INSERT INTO reservations (user_id, vehicle_id, pickup_date, return_date, branch, total, status)"
                 " VALUES (1, ?, ?, ?, 'x', 0, ?)",
@@ -280,6 +281,174 @@ class HelpCenterTests(BaseCase):
         self.login("customer@example.com")
         page = self.client.get("/search").get_data(as_text=True)
         self.assertIn('href="/help"', page)
+
+
+class HelpCenterContentTests(BaseCase):
+    def test_faq_covers_returns_payment_and_has_no_placeholder_text(self):
+        page = self.client.get("/help").get_data(as_text=True)
+        self.assertIn("How do I return the car?", page)
+        self.assertIn("No payment is taken in the app", page)
+        self.assertNotIn("coming in the final release", page)
+        self.assertNotIn("{tax}", page)
+        self.assertNotIn("nothing changes after you book", page)
+
+    def test_signed_out_visitors_are_asked_to_sign_in_to_message_staff(self):
+        page = self.client.get("/help").get_data(as_text=True)
+        self.assertIn("to send staff a message", page)
+        self.assertNotIn('name="body"', page)
+        self.assertEqual(self.client.post("/help/messages", data={"subject": "x", "body": "y"}).status_code, 302)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM support_messages")[0][0], 2)  # only the seed messages
+
+
+class SupportMessageTests(BaseCase):
+    def send(self, **overrides):
+        data = {"subject": "Late pick-up", "body": "Can I pick up after 6pm?", "reservation_id": "6"}
+        return self.client.post("/help/messages", data={**data, **overrides})
+
+    def test_customer_sends_message_and_sees_it_on_help_page(self):
+        self.login("customer@example.com")
+        self.send()
+        msg = self.query("SELECT * FROM support_messages WHERE subject = 'Late pick-up'")[0]
+        self.assertEqual((msg["user_id"], msg["reservation_id"], msg["status"]), (1, 6, "open"))
+        page = self.client.get("/help").get_data(as_text=True)
+        self.assertIn("Late pick-up", page)
+        self.assertIn("Waiting for staff", page)
+
+    def test_message_validation(self):
+        self.login("customer@example.com")
+        self.send(subject="  ")
+        self.send(body="x" * 1001)
+        self.send(reservation_id="1")  # Sam's booking
+        self.assertEqual(self.query("SELECT COUNT(*) FROM support_messages WHERE user_id = 1")[0][0], 1)  # seed only
+        self.send(reservation_id="")
+        self.assertIsNone(self.query("SELECT reservation_id FROM support_messages WHERE subject = 'Late pick-up'")[0][0])
+
+    def test_staff_reply_reaches_customer_with_unread_dot(self):
+        self.login("staff@example.com")
+        inbox = self.client.get("/staff/messages").get_data(as_text=True)
+        self.assertIn("Child seat for my Corolla booking", inbox)  # seeded open message from Alex
+        msg_id = self.query("SELECT id FROM support_messages WHERE status = 'open'")[0][0]
+        self.client.post(f"/staff/messages/{msg_id}/reply", data={"reply": "Added, see you on pick-up day."})
+        msg = self.query("SELECT * FROM support_messages WHERE id = ?", [msg_id])[0]
+        self.assertEqual((msg["status"], msg["replied_by"], msg["customer_seen"]), ("answered", 3, 0))
+        self.assertIn("Added, see you on pick-up day.",
+                      self.client.get("/staff/messages?show=answered").get_data(as_text=True))
+        # A second reply to an answered message is refused, so the first one isn't overwritten.
+        self.client.post(f"/staff/messages/{msg_id}/reply", data={"reply": "Changed"})
+        self.assertEqual(self.query("SELECT reply FROM support_messages WHERE id = ?", [msg_id])[0][0],
+                         "Added, see you on pick-up day.")
+
+        self.login("customer@example.com")
+        self.assertIn('class="dot"', self.client.get("/search").get_data(as_text=True))
+        self.assertIn("Added, see you on pick-up day.", self.client.get("/help").get_data(as_text=True))
+        self.assertNotIn('class="dot"', self.client.get("/search").get_data(as_text=True))  # read now
+
+    def test_empty_reply_is_rejected_and_customers_cannot_reply(self):
+        self.login("staff@example.com")
+        self.client.post("/staff/messages/1/reply", data={"reply": "   "})
+        self.assertEqual(self.query("SELECT status FROM support_messages WHERE id = 1")[0][0], "open")
+        self.login("customer@example.com")
+        self.assertEqual(self.client.get("/staff/messages").status_code, 302)
+        self.client.post("/staff/messages/1/reply", data={"reply": "hi"})
+        self.assertEqual(self.query("SELECT status FROM support_messages WHERE id = 1")[0][0], "open")
+
+
+class FaqEditorTests(BaseCase):
+    def entry(self, question):
+        return self.query("SELECT * FROM faq_entries WHERE question = ?", [question])[0]
+
+    def test_staff_edit_shows_on_help_page_with_rules_filled_in(self):
+        self.login("staff@example.com")
+        entry = self.entry("How long can I rent a car for?")
+        self.client.post(f"/staff/faq/{entry['id']}", data={
+            "topic": "Booking", "question": "What is the longest rental?",
+            "answer": "{max_days} days, plus {tax} tax on everything. {unknown} stays as typed."})
+        page = self.client.get("/help").get_data(as_text=True)
+        self.assertIn("What is the longest rental?", page)
+        self.assertIn(f"{rentals.MAX_RENTAL_DAYS} days, plus {rentals.TAX_RATE * 100:.0f}% tax", page)
+        self.assertIn("{unknown} stays as typed.", page)
+        self.assertNotIn("How long can I rent a car for?", page)
+
+    def test_staff_add_and_delete_question(self):
+        self.login("staff@example.com")
+        self.client.post("/staff/faq", data={"topic": "Accessibility", "question": "Do you have hand controls?",
+                                              "answer": "Ask at the {branch} counter."})
+        page = self.client.get("/help").get_data(as_text=True)
+        self.assertIn("Accessibility", page)
+        self.assertIn(f"Ask at the {rentals.BRANCH} counter.", page)
+        entry = self.entry("Do you have hand controls?")
+        self.client.post(f"/staff/faq/{entry['id']}", data={"action": "delete"})
+        self.assertNotIn("Do you have hand controls?", self.client.get("/help").get_data(as_text=True))
+
+    def test_faq_validation_and_access(self):
+        self.login("staff@example.com")
+        count = self.query("SELECT COUNT(*) FROM faq_entries")[0][0]
+        self.client.post("/staff/faq", data={"topic": "Booking", "question": "", "answer": "x"})
+        self.client.post("/staff/faq", data={"topic": "Booking", "question": "Q?", "answer": "x" * 1001})
+        self.assertEqual(self.query("SELECT COUNT(*) FROM faq_entries")[0][0], count)
+        self.login("customer@example.com")
+        self.assertEqual(self.client.get("/staff/faq").status_code, 302)
+        self.client.post("/staff/faq", data={"topic": "Booking", "question": "Hacked?", "answer": "x"})
+        self.assertEqual(self.query("SELECT COUNT(*) FROM faq_entries")[0][0], count)
+
+
+class StaffReservationsTests(BaseCase):
+    SORENTO = 3  # Sam's Sorento, picked up tomorrow
+
+    def setUp(self):
+        super().setUp()
+        self.login("staff@example.com")
+
+    def test_lists_bookings_and_extension_requests(self):
+        page = self.client.get("/staff/reservations").get_data(as_text=True)
+        self.assertIn("Sam Lee", page)
+        self.assertIn("Extended", page)  # Sam's Civic was extended in the seed data
+        self.assertIn("Denied", page)
+        self.assertIn("Another customer has booked this car from", page)
+
+    def test_customer_extension_shows_up_for_staff(self):
+        self.login("customer@example.com")
+        self.client.post("/rentals/5/extend", data={"return_date": day(4)})
+        self.login("staff@example.com")
+        self.assertIn(f"{day(2)} → {day(4)}", self.client.get("/staff/reservations").get_data(as_text=True))
+
+    def test_search_and_views(self):
+        page = self.client.get("/staff/reservations?view=past&q=Alex").get_data(as_text=True)
+        self.assertIn("Alex Morgan", page)
+        self.assertNotIn("sam@example.com", page)  # emails only appear in the bookings table
+        self.assertIn("Cancelled", self.client.get("/staff/reservations?view=cancelled").get_data(as_text=True))
+
+    def test_cancel_upcoming_booking_frees_the_car(self):
+        self.client.post(f"/staff/reservations/{self.SORENTO}/cancel")
+        self.assertEqual(self.query("SELECT status FROM reservations WHERE id = ?", [self.SORENTO])[0][0], "cancelled")
+        with self.app.app_context():
+            self.assertTrue(rentals.is_available(database.get_db(), 8, TODAY + timedelta(days=1),
+                                                 TODAY + timedelta(days=5)))
+
+    def test_cannot_cancel_rental_already_picked_up_and_customers_have_no_access(self):
+        self.client.post("/staff/reservations/1/cancel")  # Sam's Civic is on rent
+        self.assertEqual(self.query("SELECT status FROM reservations WHERE id = 1")[0][0], "confirmed")
+        self.login("customer@example.com")
+        self.assertEqual(self.client.get("/staff/reservations").status_code, 302)
+        self.client.post(f"/staff/reservations/{self.SORENTO}/cancel")
+        self.assertEqual(self.query("SELECT status FROM reservations WHERE id = ?", [self.SORENTO])[0][0], "confirmed")
+
+
+class DashboardInspectionTests(BaseCase):
+    def test_returned_car_counts_as_awaiting_inspection_not_on_rent(self):
+        self.login("staff@example.com")  # adds the demo return waiting for inspection
+        with self.app.app_context():
+            rows = rentals.inventory(database.get_db(), TODAY)
+        self.assertEqual(sum(r["state"] == "Awaiting inspection" for r in rows), 1)
+        page = self.client.get("/staff?state=Awaiting+inspection").get_data(as_text=True)
+        self.assertIn('class="badge b-awaitinginspection"', page)
+
+    def test_sidebar_has_each_page_once(self):
+        self.login("staff@example.com")
+        page = self.client.get("/staff").get_data(as_text=True)
+        self.assertEqual(page.count('href="/staff/returns"'), 1)
+        for link in ("/staff/reservations", "/staff/messages", "/staff/faq"):
+            self.assertIn(f'href="{link}"', page)
 
 
 class VehicleReturnTests(BaseCase):

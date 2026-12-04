@@ -16,8 +16,10 @@
   <nav class="sidebar">
     <a href="{{ url_for('dashboard') }}" class="{{ 'active' if request.endpoint == 'dashboard' }}">Dashboard</a>
     <a href="{{ url_for('fleet') }}" class="{{ 'active' if request.endpoint in ('fleet', 'add_vehicle') }}">Fleet</a>
-    <a href="{{ url_for('staff_returns') }}" class="{{ 'active' if request.endpoint == 'staff_returns' }}">Returns</a>
-    <a href="{{ url_for('staff_returns') }}" class="{{ 'active' if request.endpoint in ('staff_returns', 'inspect_return') }}">Returns & inspections</a>
+    <a href="{{ url_for('staff_reservations') }}" class="{{ 'active' if request.endpoint == 'staff_reservations' }}">Reservations</a>
+    <a href="{{ url_for('staff_returns') }}" class="{{ 'active' if request.endpoint == 'staff_returns' }}">Returns &amp; inspections{% if pending_returns %} <span class="count">{{ pending_returns }}</span>{% endif %}</a>
+    <a href="{{ url_for('staff_messages') }}" class="{{ 'active' if request.endpoint == 'staff_messages' }}">Messages{% if open_messages %} <span class="count">{{ open_messages }}</span>{% endif %}</a>
+    <a href="{{ url_for('staff_faq') }}" class="{{ 'active' if request.endpoint == 'staff_faq' }}">Help center FAQ</a>
     <a href="{{ url_for('reports') }}" class="{{ 'active' if request.endpoint == 'reports' }}">Reports</a>
   </nav>
   <main class="main">

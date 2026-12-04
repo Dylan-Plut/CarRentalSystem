@@ -1,0 +1,67 @@
+{% extends "base_staff.html" %}
+{% block title %}Help center FAQ{% endblock %}
+{% block content %}
+<div class="between">
+  <div><h1>Help center FAQ</h1><p class="muted">Edit the questions customers see on the Help page. Changes show up straight away.</p></div>
+  <a class="btn btn-outline btn-sm" href="{{ url_for('help_center') }}" target="_blank">View Help page</a>
+</div>
+
+<div class="card">
+  <b>Booking rules you can use in answers</b>
+  <p class="small muted">Type these placeholders in an answer and the Help page fills in the current value, so answers stay correct if a rule changes.</p>
+  <table>
+    <tbody>
+    {% for key, value in placeholders.items() %}
+      <tr><td><code>{{ '{' ~ key ~ '}' }}</code></td><td>{{ value }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<datalist id="faq-topics">{% for t in topics %}<option value="{{ t }}">{% endfor %}</datalist>
+
+<form class="card log-form" id="new" method="post" action="{{ url_for('add_faq') }}" style="margin-top: 20px;">
+  <b>Add a question</b>
+  <div class="row2">
+    <label class="field">Topic
+      <input name="topic" list="faq-topics" maxlength="{{ limits.topic }}" required placeholder="Pick a topic or type a new one">
+    </label>
+    <label class="field">Question
+      <input name="question" maxlength="{{ limits.question }}" required>
+    </label>
+  </div>
+  <label class="field">Answer
+    <textarea name="answer" rows="3" maxlength="{{ limits.answer }}" required></textarea>
+  </label>
+  <button class="btn btn-primary">Add question</button>
+</form>
+
+{% for topic, rows in groups %}
+<h2>{{ topic }}</h2>
+{% for e in rows %}
+<details class="card faq-edit" id="faq{{ e.id }}">
+  <summary><b>{{ e.question }}</b><div class="small muted">{{ fill(e.answer, placeholders) }}</div></summary>
+  <form method="post" action="{{ url_for('edit_faq', entry_id=e.id) }}" class="log-form">
+    <div class="row2">
+      <label class="field">Topic
+        <input name="topic" list="faq-topics" value="{{ e.topic }}" maxlength="{{ limits.topic }}" required>
+      </label>
+      <label class="field">Question
+        <input name="question" value="{{ e.question }}" maxlength="{{ limits.question }}" required>
+      </label>
+    </div>
+    <label class="field">Answer
+      <textarea name="answer" rows="4" maxlength="{{ limits.answer }}" required>{{ e.answer }}</textarea>
+    </label>
+    <div class="toolbar">
+      <button class="btn btn-primary" name="action" value="save">Save changes</button>
+      <button class="btn btn-warn" name="action" value="delete" formnovalidate
+              onclick="return confirm('Remove this question from the help center?')">Delete</button>
+    </div>
+  </form>
+</details>
+{% endfor %}
+{% else %}
+<div class="card" style="margin-top: 20px;"><p class="muted">There are no questions yet. Add one above.</p></div>
+{% endfor %}
+{% endblock %}

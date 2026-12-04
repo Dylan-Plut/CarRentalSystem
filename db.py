@@ -7,8 +7,10 @@ import click
 from flask import current_app, g
 from werkzeug.security import generate_password_hash
 
+import support
+
 SCHEMA = Path(__file__).with_name("schema.sql")
-SCHEMA_VERSION = 4  # keep in step with the PRAGMA user_version at the end of schema.sql
+SCHEMA_VERSION = 5  # keep in step with the PRAGMA user_version at the end of schema.sql
 
 
 def get_db():
@@ -30,33 +32,6 @@ def reset_db():
     db.executescript(SCHEMA.read_text())
     seed(db)
     db.commit()
-
-
-def ensure_return_schema(db):
-    """Add return tracking to existing databases without dropping any existing data."""
-    db.execute(
-        """CREATE TABLE IF NOT EXISTS vehicle_returns (
-            id INTEGER PRIMARY KEY,
-            reservation_id INTEGER NOT NULL UNIQUE REFERENCES reservations(id),
-            vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
-            customer_id INTEGER NOT NULL REFERENCES users(id),
-            actual_return_date TEXT NOT NULL DEFAULT (date('now', 'localtime')),
-            odometer INTEGER NOT NULL CHECK (odometer >= 0),
-            fuel_level INTEGER NOT NULL CHECK (fuel_level BETWEEN 0 AND 100),
-            vehicle_condition TEXT NOT NULL
-                CHECK (vehicle_condition IN ('excellent', 'good', 'fair', 'poor')),
-            customer_notes TEXT NOT NULL DEFAULT '',
-            inspection_status TEXT NOT NULL DEFAULT 'pending'
-                CHECK (inspection_status IN ('pending', 'passed', 'maintenance')),
-            inspection_notes TEXT NOT NULL DEFAULT '',
-            inspected_by INTEGER REFERENCES users(id),
-            inspected_at TEXT
-        )"""
-    )
-    db.execute("CREATE INDEX IF NOT EXISTS idx_vehicle_returns_status "
-               "ON vehicle_returns(inspection_status, actual_return_date)")
-    db.commit()
-
 
 
 def init_app(app):
@@ -143,5 +118,37 @@ def seed(db):
             (6, "Rear bumper", "Scratch", "Light scratch above the plate.", "customer", "needs_review", day(-1)),
             (10, "Driver door", "Dent", "Fist-sized dent, paint intact.", "staff", "repair_booked", day(-6)),
             (10, "Windshield", "Chip", "Small chip, passenger side.", "staff", "fixed", day(-20)),
+        ],
+    )
+
+    # Extension history for the staff Reservations page. Sam's Civic (booking 1) was extended from
+    # day 1 to day 3 (2 days at $58 + tax, already in its total); one of Alex's requests was denied.
+    db.executemany(
+        "INSERT INTO extension_requests (reservation_id, old_return_date, requested_return, status,"
+        " extra_cost, reason, requested_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [
+            (1, day(1), day(3), "approved", 131.08, "", f"{day(-1)} 10:15:00"),
+            (6, day(9), day(12), "denied", 0,
+             f"Another customer has booked this car from {day(10)}. The latest you can extend to is {day(10)}.",
+             f"{day(-1)} 16:40:00"),
+        ],
+    )
+
+    # Help center (SUP-1): FAQ entries staff can edit, and messages so the staff inbox isn't empty.
+    support.seed_faq(db)
+    db.executemany(
+        "INSERT INTO support_messages (user_id, reservation_id, subject, body, status, reply, replied_by,"
+        " replied_at, customer_seen, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (1, 6, "Child seat for my Corolla booking",
+             "Hi, can I add a child seat to my Corolla booking? I forgot to pick it when I reserved.",
+             "open", "", None, None, 1, f"{day(-1)} 19:05:00"),
+            (2, 1, "Where do I leave the keys?",
+             "I'm returning the Civic early in the morning before the branch opens. Where should I leave "
+             "the keys?",
+             "answered",
+             "Hi Sam, please use the key drop box to the left of the front doors, then submit the return "
+             "from My Rentals so we can inspect the car when we open.",
+             3, f"{day(-1)} 11:30:00", 1, f"{day(-2)} 18:22:00"),
         ],
     )
