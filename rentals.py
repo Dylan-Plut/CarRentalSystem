@@ -302,7 +302,32 @@ def staff_reservations(db, today, view="current", q=""):
             ORDER BY {order}, r.id""",
         {"t": t, "q": q, "like": f"%{q}%"}).fetchall()
     return [{**dict(r), "state": booking_state(r, t),
-             "can_cancel": r["status"] == "confirmed" and r["pickup_date"] > t} for r in rows]
+             "can_cancel": r["status"] == "confirmed" and r["pickup_date"] > t,
+             "can_edit": r["status"] == "confirmed" and not r["return_status"] and r["return_date"] >= t}
+            for r in rows]
+
+def change_extras(db, booking, car, new_extras, today):
+    """Staff change the extras on a booking (e.g. add a child seat) and the total follows.
+
+    Extras are charged for every day of the rental, so the total moves by the difference between the
+    price of the whole booking with the new extras and with the old ones. Returns the new total, or
+    raises ValueError with the reason the change isn't allowed.
+    """
+    if booking["status"] != "confirmed":
+        raise ValueError("Only confirmed bookings can be changed.")
+    if db.execute("SELECT 1 FROM vehicle_returns WHERE reservation_id = ?", [booking["id"]]).fetchone():
+        raise ValueError("This vehicle has already been returned, so the booking can't be changed.")
+    if date.fromisoformat(booking["return_date"]) < today:
+        raise ValueError("This rental has already ended, so the booking can't be changed.")
+    new_extras = [e for e in dict.fromkeys(new_extras)]
+    if any(e not in EXTRAS for e in new_extras):
+        raise ValueError("Unknown extra selected.")
+    pickup = date.fromisoformat(booking["pickup_date"])
+    dropoff = date.fromisoformat(booking["return_date"])
+    old_extras = [e for e in booking["extras"].split(",") if e in EXTRAS]
+    change = (quote(car, pickup, dropoff, new_extras)["total"]
+              - quote(car, pickup, dropoff, old_extras)["total"])
+    return round(booking["total"] + change, 2)
 
 
 def extension_log(db, limit=50):

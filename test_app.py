@@ -433,6 +433,69 @@ class StaffReservationsTests(BaseCase):
         self.client.post(f"/staff/reservations/{self.SORENTO}/cancel")
         self.assertEqual(self.query("SELECT status FROM reservations WHERE id = ?", [self.SORENTO])[0][0], "confirmed")
 
+class StaffEditBookingTests(BaseCase):
+    ALEX_MIRAGE = 5   # Alex's Mirage on rent, 3 days at $39, no extras, total 132.21
+    SORENTO = 3       # Sam's Sorento, picked up tomorrow
+
+    def setUp(self):
+        super().setUp()
+        self.login("staff@example.com")
+
+    def booking(self, rid):
+        return self.query("SELECT extras, total FROM reservations WHERE id = ?", [rid])[0]
+
+    def test_staff_add_child_seat_updates_extras_and_total(self):
+        self.client.post(f"/staff/reservations/{self.ALEX_MIRAGE}/extras", data={"extras": ["child_seat"]})
+        row = self.booking(self.ALEX_MIRAGE)
+        self.assertEqual(row["extras"], "child_seat")
+        # 3 days: (39 + 8) * 3 = 141, plus 13% tax = 159.33
+        self.assertEqual(row["total"], 159.33)
+
+    def test_staff_remove_extra_restores_the_total(self):
+        url = f"/staff/reservations/{self.ALEX_MIRAGE}/extras"
+        self.client.post(url, data={"extras": ["child_seat", "insurance"]})
+        self.client.post(url, data={})
+        row = self.booking(self.ALEX_MIRAGE)
+        self.assertEqual((row["extras"], row["total"]), ("", 132.21))
+
+    def test_reservations_page_shows_extras_form_and_current_extras(self):
+        page = self.client.get("/staff/reservations").get_data(as_text=True)
+        self.assertIn("Update booking", page)
+        self.assertNotIn("+ Child seat", page)
+        self.client.post(f"/staff/reservations/{self.ALEX_MIRAGE}/extras", data={"extras": ["child_seat"]})
+        page = self.client.get("/staff/reservations").get_data(as_text=True)
+        self.assertIn("+ Child seat", page)
+        self.assertIn("159.33", page)
+
+    def test_unknown_extra_rejected(self):
+        self.client.post(f"/staff/reservations/{self.ALEX_MIRAGE}/extras", data={"extras": ["jetpack"]})
+        row = self.booking(self.ALEX_MIRAGE)
+        self.assertEqual((row["extras"], row["total"]), ("", 132.21))
+
+    def test_cannot_edit_cancelled_or_returned_booking(self):
+        self.client.post(f"/staff/reservations/{self.SORENTO}/cancel")
+        before = self.booking(self.SORENTO)["total"]
+        self.client.post(f"/staff/reservations/{self.SORENTO}/extras", data={"extras": ["child_seat"]})
+        self.assertEqual(self.booking(self.SORENTO)["total"], before)
+        with self.app.app_context():  # Alex's Mirage is returned and awaiting inspection
+            database.get_db().execute(
+                "INSERT INTO vehicle_returns (reservation_id, vehicle_id, customer_id, odometer, fuel_level,"
+                " vehicle_condition) VALUES (?, 1, 1, 1000, 50, 'good')", [self.ALEX_MIRAGE])
+            database.get_db().commit()
+        self.client.post(f"/staff/reservations/{self.ALEX_MIRAGE}/extras", data={"extras": ["child_seat"]})
+        self.assertEqual(self.booking(self.ALEX_MIRAGE)["extras"], "")
+
+    def test_customers_cannot_edit_bookings(self):
+        self.login("customer@example.com")
+        self.client.post(f"/staff/reservations/{self.ALEX_MIRAGE}/extras", data={"extras": ["child_seat"]})
+        self.assertEqual(self.booking(self.ALEX_MIRAGE)["extras"], "")
+
+    def test_later_extension_is_priced_with_the_new_extras(self):
+        self.client.post(f"/staff/reservations/{self.ALEX_MIRAGE}/extras", data={"extras": ["child_seat"]})
+        self.login("customer@example.com")
+        self.client.post(f"/rentals/{self.ALEX_MIRAGE}/extend", data={"return_date": day(3)})
+        # 1 extra day at (39 + 8) plus tax = 53.11 on top of 159.33
+        self.assertEqual(self.booking(self.ALEX_MIRAGE)["total"], 212.44)
 
 class DashboardInspectionTests(BaseCase):
     def test_returned_car_counts_as_awaiting_inspection_not_on_rent(self):

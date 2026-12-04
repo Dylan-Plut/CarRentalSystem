@@ -24,15 +24,33 @@
     <thead><tr><th>#</th><th>CUSTOMER</th><th>VEHICLE</th><th>PICK-UP</th><th>RETURN</th><th>TOTAL</th><th>STATUS</th><th></th></tr></thead>
     <tbody>
     {% for r in rows %}
+      {% set booked = r.extras.split(',') %}
       <tr>
         <td>{{ r.id }}</td>
         <td><b>{{ r.customer_name }}</b><br><span class="small muted">{{ r.customer_email }}</span></td>
         <td>{{ r.name }}<br><span class="small muted">{{ r.plate }}</span></td>
         <td>{{ r.pickup_date }}</td>
         <td>{{ r.return_date }}{% if r.original_return %}<br><span class="badge b-reserved">Extended</span> <span class="small muted">was {{ r.original_return }}</span>{% endif %}</td>
-        <td>${{ '%.2f' % r.total }}</td>
+        <td>${{ '%.2f' % r.total }}
+          {% for key, extra in extras.items() if key in booked %}<br><span class="small muted">+ {{ extra[0] }}</span>{% endfor %}
+        </td>
         <td><span class="badge b-{{ r.state|lower|replace(' ', '') }}">{{ r.state }}</span></td>
         <td>
+          {% if r.can_edit %}
+          <details>
+            <summary class="small">Edit extras</summary>
+            <form method="post" action="{{ url_for('edit_reservation_extras', reservation_id=r.id) }}">
+              {% for key, extra in extras.items() %}
+              <label class="small" style="display: block;">
+                <input type="checkbox" name="extras" value="{{ key }}" {{ 'checked' if key in booked }}>
+                {{ extra[0] }} (${{ '%.0f' % extra[1] }}/day)
+              </label>
+              {% endfor %}
+              <input type="hidden" name="view" value="{{ f.view }}"><input type="hidden" name="q" value="{{ f.q }}">
+              <button class="btn btn-sm">Update booking</button>
+            </form>
+          </details>
+          {% endif %}
           {% if r.can_cancel %}
           <form method="post" action="{{ url_for('cancel_reservation', reservation_id=r.id) }}"
                 onsubmit="return confirm('Cancel booking #{{ r.id }} for {{ r.customer_name }}?')">

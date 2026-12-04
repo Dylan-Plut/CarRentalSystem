@@ -625,7 +625,8 @@ def staff_reservations():
                   COALESCE(SUM(status = 'denied'), 0) AS denied,
                   COALESCE(SUM(extra_cost), 0) AS revenue FROM extension_requests""").fetchone()
     return render_template("staff_reservations.html", rows=rows, extensions=rentals.extension_log(db),
-                           summary=summary, views=rentals.RESERVATION_VIEWS, f={"view": view, "q": q})
+                           summary=summary, views=rentals.RESERVATION_VIEWS, extras=rentals.EXTRAS,
+                           f={"view": view, "q": q})
 
 
 @app.post("/staff/reservations/<int:reservation_id>/cancel")
@@ -645,6 +646,30 @@ def cancel_reservation(reservation_id):
     return redirect(url_for("staff_reservations", view=request.form.get("view", "current"),
                             q=request.form.get("q", "")))
 
+@app.post("/staff/reservations/<int:reservation_id>/extras")
+@login_required("staff")
+def edit_reservation_extras(reservation_id):
+    """Staff add or remove extras (e.g. a child seat) on a booking; the total is recalculated."""
+    db = get_db()
+    booking = db.execute("SELECT * FROM reservations WHERE id = ?", [reservation_id]).fetchone()
+    back = redirect(url_for("staff_reservations", view=request.form.get("view", "current"),
+                            q=request.form.get("q", "")))
+    if booking is None:
+        flash("That booking doesn't exist.")
+        return back
+    car = db.execute("SELECT * FROM vehicles WHERE id = ?", [booking["vehicle_id"]]).fetchone()
+    try:
+        total = rentals.change_extras(db, booking, car, request.form.getlist("extras"), date.today())
+    except ValueError as e:
+        flash(str(e))
+        return back
+    extras = [e for e in request.form.getlist("extras") if e in rentals.EXTRAS]
+    extras = [e for e in rentals.EXTRAS if e in extras]  # keep a stable order
+    db.execute("UPDATE reservations SET extras = ?, total = ? WHERE id = ?",
+               [",".join(extras), total, reservation_id])
+    db.commit()
+    flash(f"Booking #{reservation_id} updated. New total: ${total:.2f}.", "ok")
+    return back
 
 # ---------- Customer messages and FAQ editor (staff, SUP-1) ----------
 
